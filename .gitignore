@@ -1,0 +1,13 @@
+@'
+node_modules/
+dist/
+build/
+.env
+.env.*
+!.env.example
+coverage/
+*.log
+.DS_Store
+.vscode/
+.idea/
+'@ | Set-Content -Encoding utf8 .gitignore
