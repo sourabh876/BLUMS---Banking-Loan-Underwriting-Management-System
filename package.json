@@ -1,3 +1,4 @@
+
 {
   "name": "blums",
   "version": "1.0.0",
@@ -9,9 +10,16 @@
     "apps/server",
     "packages/shared"
   ],
-  "scripts": {
-    "dev:client": "npm run dev --workspace=@blums/client",
-    "dev:server": "npm run dev --workspace=@blums/server",
-    "build:server": "npm run build --workspace=@blums/server"
-  }
+
+"scripts": {
+  "dev:client": "npm run dev --workspace=@blums/client",
+  "dev:server": "npm run build:shared && npm run dev --workspace=@blums/server",
+  "build:shared": "npm run build --workspace=@blums/shared",
+  "build:server": "npm run build:shared && npm run build --workspace=@blums/server",
+  "test:server": "npm run build:shared && npm run test --workspace=@blums/server",
+  "test:assessment": "npm run build:shared && npm run test:assessment --workspace=@blums/server",
+  "test:integration": "npm run build:shared && npm run test:integration --workspace=@blums/server",
+  "test:assessment:integration": "npm run build:shared && npm run test:assessment:integration --workspace=@blums/server",
+  "test:all": "npm run build:shared && npm run test:all --workspace=@blums/server"
+}
 }
