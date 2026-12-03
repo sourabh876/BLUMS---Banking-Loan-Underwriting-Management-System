@@ -1,9 +1,4 @@
 
-/**
- * BLUMS - Central API Router
- * Banking Loan Underwriting Management System
- */
-
 import { Router, type RequestHandler } from "express";
 
 import healthRoutes from "../modules/health/health.routes.js";
@@ -13,25 +8,32 @@ import {
   type AssessmentRouteDependencies,
 } from "../modules/assessment/assessment.routes.js";
 
-// API security dependencies
+import {
+  createEligibilityRouter,
+  type EligibilityRouteDependencies,
+} from "../modules/eligibility/eligibility.routes.js";
+
+// 1. API module dependencies
 export interface ApiRouteDependencies {
   assessment?: AssessmentRouteDependencies;
+  eligibility?: EligibilityRouteDependencies;
 }
 
-// Fail-closed middleware until security integration
-const securityUnavailable: RequestHandler = (
-  _req,
-  res,
-): void => {
-  res.status(503).json({
-    success: false,
-    message:
-      "Financial assessment security integration is pending",
-    code: "SECURITY_INTEGRATION_PENDING",
-  });
+// 2. Reusable fail-closed middleware
+const integrationUnavailable = (
+  message: string,
+  code: string,
+): RequestHandler => {
+  return (_req, res): void => {
+    res.status(503).json({
+      success: false,
+      message,
+      code,
+    });
+  };
 };
 
-// Create central API router
+// 3. Create central API router
 export const createApiRouter = (
   dependencies: ApiRouteDependencies = {},
 ): Router => {
@@ -48,26 +50,57 @@ export const createApiRouter = (
   // Health module
   router.use("/health", healthRoutes);
 
-  // Part B: Financial Assessment module
+  // ==========================================
+  // PART A - Core Banking Modules
+  // ==========================================
+
+  // Auth, Users, Loans, Applications,
+  // Documents, Notifications, Audit, Admin
+
+  // ==========================================
+  // PART B - Decision & Analytics
+  // ==========================================
+
+  // 4. Financial Assessment module
   if (dependencies.assessment) {
     router.use(
       "/assessment",
-      createAssessmentRouter(
-        dependencies.assessment,
-      ),
+      createAssessmentRouter(dependencies.assessment),
     );
   } else {
     router.use(
       "/assessment",
-      securityUnavailable,
+      integrationUnavailable(
+        "Financial assessment security integration is pending",
+        "SECURITY_INTEGRATION_PENDING",
+      ),
     );
   }
 
-  // Future modules will be registered here:
-  // Part A: Auth, Users, Loans, Applications,
-  // Documents, Notifications, Audit, Admin
+  // 5. Eligibility Calculator module
+  if (dependencies.eligibility) {
+    router.use(
+      "/eligibility",
+      createEligibilityRouter(dependencies.eligibility),
+    );
+  } else {
+    router.use(
+      "/eligibility",
+      integrationUnavailable(
+        "Eligibility calculator integration is pending",
+        "ELIGIBILITY_INTEGRATION_PENDING",
+      ),
+    );
+  }
 
-  // Part B: Eligibility, Risk, Approval, Reports
+  // 6. Risk Evaluation module
+  // Pending implementation
+
+  // 7. Approval Workflow module
+  // Pending implementation
+
+  // 8. Loan Reports module
+  // Pending implementation
 
   return router;
 };
