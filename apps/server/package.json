@@ -13,7 +13,10 @@
     "test:assessment:integration": "tsx --test tests/integration/assessment.integration.test.ts",
     "test:all": "npm run test && npm run test:integration",
     "test:eligibility": "tsx --test tests/unit/eligibility.test.ts",
-    "test:eligibility:integration": "tsx --test tests/integration/eligibility.integration.test.ts"
+    "test:eligibility:integration": "tsx --test tests/integration/eligibility.integration.test.ts",
+    "test:risk": "tsx --test tests/unit/risk.test.ts",
+    "test:risk:integration": "tsx --test tests/integration/risk.integration.test.ts",
+    "test:risk:database": "tsx --test tests/integration/risk.database.test.ts"
   },
   "dependencies": {
     "@blums/shared": "1.0.0",

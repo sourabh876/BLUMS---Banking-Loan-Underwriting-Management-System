@@ -20,6 +20,9 @@
     "test:assessment:integration": "npm run build:shared && npm run test:assessment:integration --workspace=@blums/server",
     "test:all": "npm run build:shared && npm run test:all --workspace=@blums/server",
     "test:eligibility": "npm run build:shared && npm run test:eligibility --workspace=@blums/server",
-    "test:eligibility:integration": "npm run build:shared && npm run test:eligibility:integration --workspace=@blums/server"
+    "test:eligibility:integration": "npm run build:shared && npm run test:eligibility:integration --workspace=@blums/server",
+    "test:risk": "npm run build:shared && npm run test:risk --workspace=@blums/server",
+    "test:risk:integration": "npm run build:shared && npm run test:risk:integration --workspace=@blums/server",
+    "test:risk:database": "npm run build:shared && npm run test:risk:database --workspace=@blums/server"
   }
 }

@@ -5,3 +5,6 @@ export * from "./types/assessment.types.js";
 export * from "./schemas/assessment.schema.js";
 export * from "./types/eligibility.types.js";
 export * from "./schemas/eligibility.schema.js";
+export * from "./enums/risk-grade.enum.js";
+export * from "./types/risk.types.js";
+export * from "./schemas/risk.schema.js";

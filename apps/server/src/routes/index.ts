@@ -1,4 +1,3 @@
-
 import { Router, type RequestHandler } from "express";
 
 import healthRoutes from "../modules/health/health.routes.js";
@@ -13,10 +12,16 @@ import {
   type EligibilityRouteDependencies,
 } from "../modules/eligibility/eligibility.routes.js";
 
+import {
+  createRiskRouter,
+  type RiskRouteDependencies,
+} from "../modules/risk/risk.routes.js";
+
 // 1. API module dependencies
 export interface ApiRouteDependencies {
   assessment?: AssessmentRouteDependencies;
   eligibility?: EligibilityRouteDependencies;
+  risk?: RiskRouteDependencies;
 }
 
 // 2. Reusable fail-closed middleware
@@ -94,7 +99,20 @@ export const createApiRouter = (
   }
 
   // 6. Risk Evaluation module
-  // Pending implementation
+  if (dependencies.risk) {
+    router.use(
+      "/risk",
+      createRiskRouter(dependencies.risk),
+    );
+  } else {
+    router.use(
+      "/risk",
+      integrationUnavailable(
+        "Risk evaluation integration is pending",
+        "RISK_INTEGRATION_PENDING",
+      ),
+    );
+  }
 
   // 7. Approval Workflow module
   // Pending implementation
