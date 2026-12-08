@@ -11,7 +11,18 @@
   ],
   "scripts": {
     "dev:client": "npm run dev --workspace=@blums/client",
-    "dev:server": "npm run dev --workspace=@blums/server",
-    "build:server": "npm run build --workspace=@blums/server"
+    "dev:server": "npm run build:shared && npm run dev --workspace=@blums/server",
+    "build:shared": "npm run build --workspace=@blums/shared",
+    "build:server": "npm run build:shared && npm run build --workspace=@blums/server",
+    "test:server": "npm run build:shared && npm run test --workspace=@blums/server",
+    "test:assessment": "npm run build:shared && npm run test:assessment --workspace=@blums/server",
+    "test:integration": "npm run build:shared && npm run test:integration --workspace=@blums/server",
+    "test:assessment:integration": "npm run build:shared && npm run test:assessment:integration --workspace=@blums/server",
+    "test:all": "npm run build:shared && npm run test:all --workspace=@blums/server",
+    "test:eligibility": "npm run build:shared && npm run test:eligibility --workspace=@blums/server",
+    "test:eligibility:integration": "npm run build:shared && npm run test:eligibility:integration --workspace=@blums/server",
+    "test:risk": "npm run build:shared && npm run test:risk --workspace=@blums/server",
+    "test:risk:integration": "npm run build:shared && npm run test:risk:integration --workspace=@blums/server",
+    "test:risk:database": "npm run build:shared && npm run test:risk:database --workspace=@blums/server"
   }
 }

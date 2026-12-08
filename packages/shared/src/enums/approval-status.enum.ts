@@ -1,0 +1,7 @@
+export enum ApprovalStatus {
+  PENDING = "PENDING",
+  UNDER_REVIEW = "UNDER_REVIEW",
+  APPROVED = "APPROVED",
+  REJECTED = "REJECTED",
+  ON_HOLD = "ON_HOLD",
+}
