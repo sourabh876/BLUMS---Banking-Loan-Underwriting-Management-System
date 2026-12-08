@@ -8,3 +8,6 @@ export * from "./schemas/eligibility.schema.js";
 export * from "./enums/risk-grade.enum.js";
 export * from "./types/risk.types.js";
 export * from "./schemas/risk.schema.js";
+export * from "./enums/approval-status.enum.js";
+export * from "./types/approval.types.js";
+export * from "./schemas/approval.schema.js";

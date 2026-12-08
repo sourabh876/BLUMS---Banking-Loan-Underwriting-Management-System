@@ -17,11 +17,17 @@ import {
   type RiskRouteDependencies,
 } from "../modules/risk/risk.routes.js";
 
+import {
+  createApprovalRouter,
+  type ApprovalRouteDependencies,
+} from "../modules/approval/approval.routes.js";
+
 // 1. API module dependencies
 export interface ApiRouteDependencies {
   assessment?: AssessmentRouteDependencies;
   eligibility?: EligibilityRouteDependencies;
   risk?: RiskRouteDependencies;
+  approval?: ApprovalRouteDependencies;
 }
 
 // 2. Reusable fail-closed middleware
@@ -115,7 +121,20 @@ export const createApiRouter = (
   }
 
   // 7. Approval Workflow module
-  // Pending implementation
+  if (dependencies.approval) {
+    router.use(
+      "/approval",
+      createApprovalRouter(dependencies.approval),
+    );
+  } else {
+    router.use(
+      "/approval",
+      integrationUnavailable(
+        "Approval workflow integration is pending",
+        "APPROVAL_INTEGRATION_PENDING",
+      ),
+    );
+  }
 
   // 8. Loan Reports module
   // Pending implementation
