@@ -2,10 +2,10 @@
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
-import {pinoHttp} from "pino-http";
+import { pinoHttp } from "pino-http";
 
 import { env } from "./config/env.js";
-import healthRoutes from "./modules/health/health.routes.js";
+import { createApiRouter } from "./routes/index.js";
 import { errorHandler } from "./middlewares/error.middleware.js";
 import cookieParser from "cookie-parser";
 
@@ -17,25 +17,34 @@ import loanApplicationRoutes from "./modules/loan-applications/loan-application.
 
 const app = express();
 
+// Security middleware
 app.use(helmet());
 
+// CORS configuration
 app.use(
   cors({
     origin: env.CLIENT_URL,
     credentials: true,
-  })
+  }),
 );
 
+// Request body parsers
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
+// HTTP request logging
 app.use(pinoHttp());
 
-app.get("/api/v1", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "Welcome to BLUMS API",
+// Central API router
+app.use("/api/v1", createApiRouter());
+
+// Handle unknown API routes
+app.use((_req, res) => {
+  res.status(404).json({
+    success: false,
+    message: "API endpoint not found",
+    code: "ROUTE_NOT_FOUND",
   });
 });
 
@@ -45,6 +54,7 @@ app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1", loanProductRoutes);
 app.use("/api/v1", loanApplicationRoutes);
 
+// Global error handler
 app.use(errorHandler);
 
 export default app;

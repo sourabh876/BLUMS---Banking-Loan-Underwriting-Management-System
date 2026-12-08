@@ -1,3 +1,4 @@
+
 {
   "name": "@blums/shared",
   "version": "1.0.0",
@@ -13,5 +14,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
   }
 }
