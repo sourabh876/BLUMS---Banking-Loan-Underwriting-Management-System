@@ -22,12 +22,18 @@ import {
   type ApprovalRouteDependencies,
 } from "../modules/approval/approval.routes.js";
 
+import {
+  createReportRouter,
+  type ReportRouteDependencies,
+} from "../modules/reports/report.routes.js";
+
 // 1. API module dependencies
 export interface ApiRouteDependencies {
   assessment?: AssessmentRouteDependencies;
   eligibility?: EligibilityRouteDependencies;
   risk?: RiskRouteDependencies;
   approval?: ApprovalRouteDependencies;
+  reports?: ReportRouteDependencies;
 }
 
 // 2. Reusable fail-closed middleware
@@ -137,7 +143,20 @@ export const createApiRouter = (
   }
 
   // 8. Loan Reports module
-  // Pending implementation
+  if (dependencies.reports) {
+    router.use(
+      "/reports",
+      createReportRouter(dependencies.reports),
+    );
+  } else {
+    router.use(
+      "/reports",
+      integrationUnavailable(
+        "Loan reports integration is pending",
+        "REPORT_INTEGRATION_PENDING",
+      ),
+    );
+  }
 
   return router;
 };
