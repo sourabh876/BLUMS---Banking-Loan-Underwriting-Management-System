@@ -1,15 +1,20 @@
+
+export const LOAN_APPLICATION_STATUSES = [
+  "DRAFT",
+  "SUBMITTED",
+  "UNDER_REVIEW",
+  "MORE_INFO_REQUIRED",
+  "ASSESSMENT_IN_PROGRESS",
+  "ASSESSMENT_COMPLETED",
+  "PENDING_APPROVAL",
+  "APPROVED",
+  "REJECTED",
+  "CANCELLED",
+  "WITHDRAWN",
+] as const;
+
 export type LoanApplicationStatus =
-  | "DRAFT"
-  | "SUBMITTED"
-  | "UNDER_REVIEW"
-  | "MORE_INFO_REQUIRED"
-  | "ASSESSMENT_IN_PROGRESS"
-  | "ASSESSMENT_COMPLETED"
-  | "PENDING_APPROVAL"
-  | "APPROVED"
-  | "REJECTED"
-  | "CANCELLED"
-  | "WITHDRAWN";
+  (typeof LOAN_APPLICATION_STATUSES)[number];
 
 export interface LoanApplicationSummary {
   id: string;
