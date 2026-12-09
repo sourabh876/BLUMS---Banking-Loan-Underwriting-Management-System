@@ -11,3 +11,6 @@ export * from "./schemas/risk.schema.js";
 export * from "./enums/approval-status.enum.js";
 export * from "./types/approval.types.js";
 export * from "./schemas/approval.schema.js";
+export * from "./enums/report-type.enum.js";
+export * from "./types/report.types.js";
+export * from "./schemas/report.schema.js";
