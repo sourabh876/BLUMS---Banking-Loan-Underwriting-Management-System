@@ -3,6 +3,7 @@ export const AUDIT_TARGET_TYPES = [
   "USER",
   "LOAN_PRODUCT",
   "LOAN_APPLICATION",
+  "DOCUMENT",
 ] as const;
 
 export type AuditTargetType =
@@ -31,6 +32,11 @@ export const AUDIT_ACTIONS = [
   "LOAN_APPLICATION_ASSIGNED",
   "LOAN_APPLICATION_REVIEWED",
   "LOAN_APPLICATION_MORE_INFO_REQUESTED",
+
+  //Document audit actions
+  "DOCUMENT_UPLOADED",
+  "DOCUMENT_VERIFIED",
+  "DOCUMENT_REJECTED",
 ] as const;
 
 export type AuditAction =

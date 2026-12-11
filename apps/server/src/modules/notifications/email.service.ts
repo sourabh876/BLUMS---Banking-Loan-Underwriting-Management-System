@@ -73,3 +73,51 @@ export const sendEmailChangeOtp = async (
     `,
   });
 };
+
+
+const escapeHtml = (value: string): string => {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+
+    return entities[character] ?? character;
+  });
+};
+
+interface DocumentNotificationEmailInput {
+  email: string;
+  title: string;
+  message: string;
+}
+
+export const sendDocumentNotificationEmail = async (
+  input: DocumentNotificationEmailInput
+): Promise<void> => {
+  const safeTitle = escapeHtml(input.title);
+  const safeMessage = escapeHtml(input.message);
+
+  await transporter.sendMail({
+    from: env.EMAIL_FROM,
+    to: input.email,
+    subject: input.title,
+    text: input.message,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px;">
+        <h2>BLUMS - Loan Application Update</h2>
+        <h3>${safeTitle}</h3>
+        <p>${safeMessage}</p>
+        <p>Please log in to your BLUMS account to view the details.</p>
+        <hr />
+        <p style="font-size: 12px; color: #777;">
+          This is an automated notification from BLUMS.
+          Please do not reply to this email.
+        </p>
+      </div>
+    `,
+  });
+};

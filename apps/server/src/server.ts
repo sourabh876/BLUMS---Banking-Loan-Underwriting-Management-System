@@ -1,23 +1,88 @@
+
 import app from "./app.js";
 import { env } from "./config/env.js";
 import { connectDatabase } from "./config/database.js";
 import mongoose from "mongoose";
 
+import { notificationQueue } from "./modules/notifications/notification.queue.js";
+import { notificationWorker } from "./modules/notifications/notification.worker.js";
+
+import { notificationCleanupQueue } from "./modules/notifications/notification-cleanup.queue.js";
+import { notificationCleanupWorker } from "./modules/notifications/notification-cleanup.worker.js";
+
 const startServer = async (): Promise<void> => {
+  // Connect to MongoDB first.
   await connectDatabase();
 
+  // Wait for the cleanup queue and worker to connect to Redis.
+  await Promise.all([
+    notificationCleanupQueue.waitUntilReady(),
+    notificationCleanupWorker.waitUntilReady(),
+  ]);
+
+  // Schedule notification cleanup every 24 hours.
+  await notificationCleanupQueue.upsertJobScheduler(
+    "daily-notification-cleanup",
+    {
+      every: 24 * 60 * 60 * 1000,
+    },
+    {
+      name: "cleanup-old-notifications",
+      data: {},
+    }
+  );
+
+  console.log("Daily notification cleanup scheduled.");
+
+  // Wait until Redis queue and worker are ready.
+  await Promise.all([
+    notificationQueue.waitUntilReady(),
+    notificationWorker.waitUntilReady(),
+  ]);
+
+  console.log("Redis notification queue and worker connected.");
+
+  // Start Express only after required services are ready.
   const server = app.listen(env.PORT, () => {
     console.log(`BLUMS server running on http://localhost:${env.PORT}`);
     console.log(`Environment: ${env.NODE_ENV}`);
   });
 
+  let isShuttingDown = false;
+
   const shutdown = (signal: string): void => {
+    if (isShuttingDown) return;
+
+    isShuttingDown = true;
+
     console.log(`${signal} received. Shutting down...`);
 
-    server.close(async () => {
-      await mongoose.disconnect();
-      console.log("Server and database connection closed.");
-      process.exit(0);
+    server.close(async (error) => {
+      try {
+        if (error) {
+          console.error("HTTP server shutdown error:", error);
+        }
+
+        // Close worker and queue connections.
+        await Promise.all([
+          notificationWorker.close(),
+          notificationQueue.close(),
+          notificationCleanupWorker.close(),
+          notificationCleanupQueue.close(),
+        ]);
+
+        console.log("Notification worker and queue closed.");
+
+        // Disconnect MongoDB.
+        await mongoose.disconnect();
+
+        console.log("Server and database connection closed.");
+
+        process.exit(error ? 1 : 0);
+      } catch (shutdownError) {
+        console.error("Error during shutdown:", shutdownError);
+        process.exit(1);
+      }
     });
   };
 
@@ -25,4 +90,17 @@ const startServer = async (): Promise<void> => {
   process.on("SIGTERM", () => shutdown("SIGTERM"));
 };
 
-startServer();
+startServer().catch(async (error) => {
+  console.error("Failed to start BLUMS server:", error);
+
+  // Clean up connections if startup fails.
+  await Promise.allSettled([
+    notificationWorker.close(),
+    notificationQueue.close(),
+    notificationCleanupWorker.close(),
+    notificationCleanupQueue.close(),
+    mongoose.disconnect(),
+  ]);
+
+  process.exit(1);
+});

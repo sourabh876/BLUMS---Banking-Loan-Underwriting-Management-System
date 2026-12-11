@@ -23,7 +23,7 @@ const loanApplicationSchema = new Schema(
       index: true,
     },
 
-    assignedTo: {
+    assignedTo:{
       type: Schema.Types.ObjectId,
       ref: "User",
       default: null,

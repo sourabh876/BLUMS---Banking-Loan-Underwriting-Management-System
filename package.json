@@ -13,5 +13,9 @@
     "dev:client": "npm run dev --workspace=@blums/client",
     "dev:server": "npm run dev --workspace=@blums/server",
     "build:server": "npm run build --workspace=@blums/server"
+  },
+  "allowScripts": {
+    "bcrypt@6.0.0": true,
+    "esbuild@0.28.2": true
   }
 }
