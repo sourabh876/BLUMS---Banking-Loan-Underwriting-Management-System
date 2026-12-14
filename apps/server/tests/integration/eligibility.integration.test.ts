@@ -42,10 +42,12 @@ import {
 
 // 1. Test-only authentication contract
 
-type TestRequest = Request & {
-  user?: {
+type TestRequest = Omit<Request, "authUser"> & {
+  authUser?: {
     id: string;
+    email: string;
     role: string;
+    status: "ACTIVE";
   };
 };
 
@@ -70,14 +72,15 @@ const authenticate: RequestHandler = (
     return;
   }
 
-  (req as TestRequest).user = {
-    id: MOCK_ANALYST_ID,
-
-    role:
-      token === "Bearer test-analyst"
-        ? "CREDIT_ANALYST"
-        : "VIEWER",
-  };
+(req as TestRequest).authUser = {
+  id: MOCK_ANALYST_ID,
+  email: "analyst@example.com",
+  status: "ACTIVE",
+  role:
+    token === "Bearer test-analyst"
+      ? "CREDIT_ANALYST"
+      : "VIEWER",
+};
 
   next();
 };
@@ -89,10 +92,10 @@ const authorizeWrite: RequestHandler = (
   res,
   next,
 ) => {
-  if (
-    (req as TestRequest).user?.role !==
-    "CREDIT_ANALYST"
-  ) {
+ if (
+  (req as TestRequest).authUser?.role !==
+  "CREDIT_ANALYST"
+) {
     res.status(403).json({
       success: false,
       code: "FORBIDDEN",
@@ -139,21 +142,13 @@ const dependencies: EligibilityRouteDependencies = {
   authenticate,
 
   authorizeWrite,
-
   authorizeRead,
 
-  authorizeApplicationAccess:
-    authorizeRecordAccess,
-
-  authorizeEligibilityAccess:
-    authorizeRecordAccess,
-
-  authorizeListAccess:
-    authorizeWrite,
+  authorizeApplicationAccess: authorizeRecordAccess,
+  authorizeEligibilityAccess: authorizeRecordAccess,
+  authorizeListAccess: authorizeWrite,
 
   getApplicationById: async () => null,
-
-  getEligibilityPolicy: async () => null,
 };
 
 // 7. Test HTTP server

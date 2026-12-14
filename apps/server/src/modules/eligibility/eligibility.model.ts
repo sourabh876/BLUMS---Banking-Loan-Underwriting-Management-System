@@ -1,20 +1,9 @@
-
 /**
  * BLUMS - Loan Eligibility Model
  * Part B: Decision & Analytics
- *
- * Responsibilities:
- * - Store eligibility calculation results
- * - Maintain application and assessment references
- * - Preserve lending policy snapshots
- * - Support eligibility history and reporting
  */
 
-import {
-  Schema,
-  model,
-  Types,
-} from "mongoose";
+import { Schema, model, Types } from "mongoose";
 
 import type {
   Eligibility,
@@ -26,9 +15,7 @@ import type {
   EligibilityReason,
 } from "@blums/shared";
 
-// ==================================================
 // 1. Database document interface
-// ==================================================
 
 export interface EligibilityDocument
   extends Omit<
@@ -50,9 +37,7 @@ export interface EligibilityDocument
   updatedAt: Date;
 }
 
-// ==================================================
 // 2. Reusable schema helpers
-// ==================================================
 
 const requiredNumber = {
   type: Number,
@@ -95,29 +80,28 @@ const positiveInteger = {
   min: 1,
 };
 
-// ==================================================
+const nullableFOIR = {
+  type: Number,
+  default: null,
+  min: 0,
+  validate: {
+    validator: (value: number | null): boolean =>
+      value === null || Number.isFinite(value),
+    message: "Invalid FOIR value",
+  },
+};
+
 // 3. Applicant details schema
-// ==================================================
 
 const applicantSchema =
   new Schema<EligibilityApplicantDetails>(
     {
-      age: {
-        ...nonNegativeInteger,
-        max: 120,
-      },
-
-      employmentDurationMonths:
-        nonNegativeInteger,
+      employmentDurationMonths: nonNegativeInteger,
     },
-    {
-      _id: false,
-    }
+    { _id: false },
   );
 
-// ==================================================
 // 4. Loan request schema
-// ==================================================
 
 const loanSchema =
   new Schema<LoanEligibilityRequest>(
@@ -134,14 +118,10 @@ const loanSchema =
 
       tenureMonths: positiveInteger,
     },
-    {
-      _id: false,
-    }
+    { _id: false },
   );
 
-// ==================================================
 // 5. Financial details schema
-// ==================================================
 
 const financialSchema =
   new Schema<EligibilityFinancialDetails>(
@@ -150,25 +130,16 @@ const financialSchema =
 
       totalMonthlyExpenses: nonNegativeNumber,
 
-      totalMonthlyDebtPayments:
-        nonNegativeNumber,
+      totalMonthlyDebtPayments: nonNegativeNumber,
     },
-    {
-      _id: false,
-    }
+    { _id: false },
   );
 
-// ==================================================
-// 6. Bank policy snapshot schema
-// ==================================================
+// 6. Loan product policy snapshot
 
 const policySchema =
   new Schema<EligibilityPolicy>(
     {
-      minMonthlyIncome: nonNegativeNumber,
-
-      maxFOIR: percentageNumber,
-
       minLoanAmount: positiveNumber,
 
       maxLoanAmount: positiveNumber,
@@ -176,30 +147,11 @@ const policySchema =
       minTenureMonths: positiveInteger,
 
       maxTenureMonths: positiveInteger,
-
-      minAge: {
-        ...nonNegativeInteger,
-        max: 120,
-      },
-
-      maxAgeAtMaturity: {
-        ...nonNegativeInteger,
-        max: 120,
-      },
-
-      minEmploymentDurationMonths:
-        nonNegativeInteger,
-
-      minResidualIncome: nonNegativeNumber,
     },
-    {
-      _id: false,
-    }
+    { _id: false },
   );
 
-// ==================================================
-// 7. Calculated eligibility metrics schema
-// ==================================================
+// 7. Calculated eligibility metrics
 
 const metricsSchema =
   new Schema<EligibilityMetrics>(
@@ -212,68 +164,32 @@ const metricsSchema =
 
       disposableIncome: requiredNumber,
 
-      currentFOIR: {
-        type: Number,
-        default: null,
-        min: 0,
-        validate: {
-          validator: (value: number | null) =>
-            value === null ||
-            Number.isFinite(value),
-          message: "Invalid current FOIR",
-        },
-      },
+      currentFOIR: nullableFOIR,
 
-      projectedFOIR: {
-        type: Number,
-        default: null,
-        min: 0,
-        validate: {
-          validator: (value: number | null) =>
-            value === null ||
-            Number.isFinite(value),
-          message: "Invalid projected FOIR",
-        },
-      },
+      projectedFOIR: nullableFOIR,
 
-      maxEMIByFOIR: nonNegativeNumber,
-
-      maxEMIByDisposableIncome:
-        nonNegativeNumber,
+      maxEMIByDisposableIncome: nonNegativeNumber,
 
       maxEligibleEMI: nonNegativeNumber,
 
       requestedEMI: nonNegativeNumber,
 
-      maxAffordableLoanAmount:
-        nonNegativeNumber,
+      maxAffordableLoanAmount: nonNegativeNumber,
 
-      maxEligibleLoanAmount:
-        nonNegativeNumber,
+      maxEligibleLoanAmount: nonNegativeNumber,
 
-      recommendedLoanAmount:
-        nonNegativeNumber,
+      recommendedLoanAmount: nonNegativeNumber,
 
-      residualIncomeAfterEMI:
-        requiredNumber,
+      residualIncomeAfterEMI: requiredNumber,
 
-      totalRepaymentAmount:
-        nonNegativeNumber,
+      totalRepaymentAmount: nonNegativeNumber,
 
-      totalInterestPayable:
-        nonNegativeNumber,
-
-      ageAtLoanMaturity:
-        nonNegativeNumber,
+      totalInterestPayable: nonNegativeNumber,
     },
-    {
-      _id: false,
-    }
+    { _id: false },
   );
 
-// ==================================================
 // 8. Eligibility reason schema
-// ==================================================
 
 const reasonSchema =
   new Schema<EligibilityReason>(
@@ -292,22 +208,14 @@ const reasonSchema =
 
       severity: {
         type: String,
-        enum: [
-          "INFO",
-          "WARNING",
-          "CRITICAL",
-        ],
+        enum: ["INFO", "WARNING", "CRITICAL"],
         required: true,
       },
     },
-    {
-      _id: false,
-    }
+    { _id: false },
   );
 
-// ==================================================
 // 9. Main eligibility schema
-// ==================================================
 
 const eligibilitySchema =
   new Schema<EligibilityDocument>(
@@ -370,7 +278,6 @@ const eligibilitySchema =
       remarks: {
         type: String,
         trim: true,
-        required: false,
       },
 
       calculatedBy: {
@@ -391,43 +298,35 @@ const eligibilitySchema =
       timestamps: true,
       collection: "eligibilities",
       strict: "throw",
-    }
+    },
   );
 
-// ==================================================
 // 10. Database indexes
-// ==================================================
 
-// Retrieve latest eligibility for an application.
 eligibilitySchema.index({
   applicationId: 1,
   calculatedAt: -1,
 });
 
-// Retrieve eligibility by assessment.
 eligibilitySchema.index({
   financialAssessmentId: 1,
   calculatedAt: -1,
 });
 
-// Support reports filtered by eligibility status.
 eligibilitySchema.index({
   status: 1,
   calculatedAt: -1,
 });
 
-// Retrieve calculations performed by a user.
 eligibilitySchema.index({
   calculatedBy: 1,
   calculatedAt: -1,
 });
 
-// ==================================================
 // 11. Export eligibility model
-// ==================================================
 
 export const EligibilityModel =
   model<EligibilityDocument>(
     "Eligibility",
-    eligibilitySchema
+    eligibilitySchema,
   );

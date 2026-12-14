@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 
 import {
   ApprovalStatus,
+  RiskGrade,
   approvalInputSchema,
   approvalDecisionSchema,
   approvalQuerySchema,
@@ -284,6 +285,15 @@ export const startApprovalReview = async (
   const document =
     await getApprovalDocument(approvalId);
 
+    // Prevent the initiator from reviewing their own approval
+if (document.initiatedBy.toString() === userId) {
+  throw new ApprovalServiceError(
+    "SELF_REVIEW_NOT_ALLOWED",
+    "The initiator cannot review their own approval",
+    403,
+  );
+}
+
   const currentStatus =
     document.status as ApprovalStatus;
 
@@ -362,6 +372,15 @@ export const updateApprovalDecision = async (
   const document =
     await getApprovalDocument(approvalId);
 
+    // Prevent the initiator from reviewing their own approval
+if (document.initiatedBy.toString() === userId) {
+  throw new ApprovalServiceError(
+    "SELF_REVIEW_NOT_ALLOWED",
+    "The initiator cannot review their own approval",
+    403,
+  );
+}
+
   const currentStatus =
     document.status as ApprovalStatus;
 
@@ -435,7 +454,10 @@ export const updateApprovalDecision = async (
       );
     }
 
-    if (risk.recommendation !== "RECOMMEND_APPROVAL") {
+   if (
+  risk.riskGrade === RiskGrade.UNCLASSIFIED ||
+  risk.recommendation !== "RECOMMEND_APPROVAL"
+) {
       throw new ApprovalServiceError(
         "RISK_APPROVAL_BLOCKED",
         "Risk evaluation does not recommend approval",

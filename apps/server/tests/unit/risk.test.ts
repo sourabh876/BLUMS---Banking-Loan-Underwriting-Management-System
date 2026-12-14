@@ -4,22 +4,24 @@ import assert from "node:assert/strict";
 import {
   RiskGrade,
   riskEvaluationInputSchema,
-  riskPolicySchema,
   riskCalculationRequestSchema,
   riskIdParamsSchema,
   riskPaginationSchema,
   type RiskEvaluationInput,
 } from "@blums/shared";
 
-import { evaluateRisk } from "../../src/modules/risk/risk.scorecard.js";
+import {
+  evaluateRisk,
+} from "../../src/modules/risk/risk.scorecard.js";
 
-// 1. Reusable test data
+const APPLICATION_ID = "507f1f77bcf86cd799439011";
+
+// 1. Test fixture
 
 const createInput = (): RiskEvaluationInput => ({
-  applicationId: "507f1f77bcf86cd799439011",
+  applicationId: APPLICATION_ID,
 
   applicant: {
-    creditScore: 850,
     employmentDurationMonths: 60,
   },
 
@@ -32,95 +34,71 @@ const createInput = (): RiskEvaluationInput => ({
   financialAssessmentFlags: [],
 
   eligibility: {
-    projectedFOIR: 20,
+    projectedFOIR: 12.5,
     requestedEMI: 10000,
-    residualIncomeAfterEMI: 40000,
+    residualIncomeAfterEMI: 45000,
   },
 
   eligibilityStatus: "ELIGIBLE",
-
-  policy: {
-    minCreditScore: 650,
-    maxFOIR: 50,
-    minEmploymentDurationMonths: 12,
-    minResidualIncome: 10000,
-    lowRiskMinScore: 75,
-    mediumRiskMinScore: 50,
-  },
 });
 
-// 2. Risk score calculation
+// 2. Risk calculation tests
 
-describe("Risk Evaluation - Score Calculation", () => {
-  it("calculates individual risk scores correctly", () => {
+describe("Risk Evaluation - Calculation", () => {
+  it("returns the correct application ID", () => {
+    const result = evaluateRisk(createInput());
+
+    assert.equal(result.applicationId, APPLICATION_ID);
+  });
+
+  it("returns an unclassified risk grade", () => {
+    const result = evaluateRisk(createInput());
+
+    assert.equal(result.riskGrade, RiskGrade.UNCLASSIFIED);
+  });
+
+  it("requires manual review", () => {
+    const result = evaluateRisk(createInput());
+
+    assert.equal(result.recommendation, "MANUAL_REVIEW");
+  });
+
+  it("does not generate unsupported risk scores", () => {
     const result = evaluateRisk(createInput());
 
     assert.deepEqual(result.scoreBreakdown, {
-      creditScore: 32.08,
-      foirScore: 15,
-      employmentScore: 15,
-      repaymentCapacityScore: 15,
-      netWorthScore: 10,
-      totalScore: 87.08,
+      creditScore: null,
+      foirScore: null,
+      employmentScore: null,
+      repaymentCapacityScore: null,
+      netWorthScore: null,
+      totalScore: null,
     });
   });
 
-  it("returns a maximum score of 100", () => {
-    const input = createInput();
-
-    input.applicant.creditScore = 900;
-    input.eligibility.projectedFOIR = 0;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.scoreBreakdown.totalScore, 100);
-  });
-
-  it("prevents negative component scores", () => {
-    const input = createInput();
-
-    input.financials.netWorth = -50000;
-    input.eligibility.projectedFOIR = 80;
-    input.eligibility.residualIncomeAfterEMI = -10000;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.scoreBreakdown.netWorthScore, 0);
-    assert.equal(result.scoreBreakdown.foirScore, 0);
-    assert.equal(result.scoreBreakdown.repaymentCapacityScore, 0);
-  });
-
-  it("handles zero monthly income safely", () => {
-    const input = createInput();
-
-    input.financials.totalMonthlyIncome = 0;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.scoreBreakdown.netWorthScore, 0);
-    assert.equal(result.riskGrade, RiskGrade.HIGH);
+  it("identifies unavailable credit score information", () => {
+    const result = evaluateRisk(createInput());
 
     assert.ok(
       result.reasons.some(
-        ({ code }) => code === "NO_MONTHLY_INCOME"
-      )
+        (reason) =>
+          reason.code === "CREDIT_SCORE_UNAVAILABLE",
+      ),
     );
   });
 
-  it("handles zero minimum employment and residual income", () => {
-    const input = createInput();
+  it("identifies unavailable risk grading rules", () => {
+    const result = evaluateRisk(createInput());
 
-    input.policy.minEmploymentDurationMonths = 0;
-    input.policy.minResidualIncome = 0;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.scoreBreakdown.employmentScore, 15);
-    assert.equal(result.scoreBreakdown.repaymentCapacityScore, 15);
-    assert.ok(Number.isFinite(result.scoreBreakdown.totalScore));
+    assert.ok(
+      result.reasons.some(
+        (reason) =>
+          reason.code === "RISK_POLICY_UNAVAILABLE",
+      ),
+    );
   });
 
-  it("does not mutate the original input", () => {
+  it("does not modify the original input", () => {
     const input = createInput();
     const original = structuredClone(input);
 
@@ -130,245 +108,114 @@ describe("Risk Evaluation - Score Calculation", () => {
   });
 });
 
-// 3. Risk classification and recommendations
+// 3. Financial risk indicator tests
 
-describe("Risk Evaluation - Risk Classification", () => {
-  it("classifies a qualified applicant as LOW risk", () => {
-    const result = evaluateRisk(createInput());
-
-    assert.equal(result.riskGrade, RiskGrade.LOW);
-    assert.equal(result.recommendation, "RECOMMEND_APPROVAL");
-    assert.equal(result.reasons.length, 0);
-  });
-
-  it("classifies moderate scores as MEDIUM risk", () => {
+describe("Risk Evaluation - Financial Indicators", () => {
+  it("identifies zero monthly income", () => {
     const input = createInput();
 
-    input.applicant.creditScore = 700;
-    input.eligibility.projectedFOIR = 40;
+    input.financials.totalMonthlyIncome = 0;
 
     const result = evaluateRisk(input);
-
-    assert.equal(result.riskGrade, RiskGrade.MEDIUM);
-    assert.equal(result.recommendation, "MANUAL_REVIEW");
-  });
-
-  it("classifies low credit scores as HIGH risk", () => {
-    const input = createInput();
-
-    input.applicant.creditScore = 500;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.riskGrade, RiskGrade.HIGH);
-    assert.equal(result.recommendation, "RECOMMEND_REJECTION");
 
     assert.ok(
       result.reasons.some(
-        ({ code }) => code === "LOW_CREDIT_SCORE"
-      )
+        (reason) =>
+          reason.code === "NO_MONTHLY_INCOME" &&
+          reason.severity === "CRITICAL",
+      ),
     );
   });
 
-  it("classifies scores below the medium threshold as HIGH risk", () => {
-    const input = createInput();
-
-    input.policy.mediumRiskMinScore = 90;
-    input.policy.lowRiskMinScore = 95;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.riskGrade, RiskGrade.HIGH);
-  });
-
-  it("accepts a score equal to the low risk threshold", () => {
-    const input = createInput();
-
-    input.policy.lowRiskMinScore = 87.08;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.riskGrade, RiskGrade.LOW);
-  });
-
-  it("accepts a score equal to the medium risk threshold", () => {
-    const input = createInput();
-
-    input.policy.mediumRiskMinScore = 87.08;
-    input.policy.lowRiskMinScore = 95;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.riskGrade, RiskGrade.MEDIUM);
-  });
-});
-
-// 4. Credit score verification
-
-describe("Risk Evaluation - Credit Score", () => {
-  it("handles unavailable credit scores", () => {
-    const input = createInput();
-
-    input.applicant.creditScore = null;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.scoreBreakdown.creditScore, 0);
-
-    assert.ok(
-      result.reasons.some(
-        ({ code, severity }) =>
-          code === "CREDIT_SCORE_UNAVAILABLE" &&
-          severity === "WARNING"
-      )
-    );
-  });
-
-  it("accepts credit score equal to the policy minimum", () => {
-    const input = createInput();
-
-    input.applicant.creditScore = input.policy.minCreditScore;
-
-    const result = evaluateRisk(input);
-
-    assert.ok(
-      !result.reasons.some(
-        ({ code }) => code === "LOW_CREDIT_SCORE"
-      )
-    );
-  });
-});
-
-// 5. Financial risk factors
-
-describe("Risk Evaluation - Financial Risk Factors", () => {
-  it("flags projected FOIR above the policy limit", () => {
-    const input = createInput();
-
-    input.eligibility.projectedFOIR = 70;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.riskGrade, RiskGrade.HIGH);
-
-    assert.ok(
-      result.reasons.some(({ code }) => code === "HIGH_FOIR")
-    );
-  });
-
-  it("accepts FOIR equal to the policy limit", () => {
-    const input = createInput();
-
-    input.eligibility.projectedFOIR = input.policy.maxFOIR;
-
-    const result = evaluateRisk(input);
-
-    assert.ok(
-      !result.reasons.some(({ code }) => code === "HIGH_FOIR")
-    );
-  });
-
-  it("handles unavailable projected FOIR", () => {
+  it("identifies unavailable FOIR", () => {
     const input = createInput();
 
     input.eligibility.projectedFOIR = null;
 
     const result = evaluateRisk(input);
 
-    assert.equal(result.riskGrade, RiskGrade.HIGH);
-    assert.equal(result.scoreBreakdown.foirScore, 0);
-
     assert.ok(
       result.reasons.some(
-        ({ code }) => code === "FOIR_UNAVAILABLE"
-      )
+        (reason) => reason.code === "FOIR_UNAVAILABLE",
+      ),
     );
   });
 
-  it("flags insufficient employment duration", () => {
+  it("identifies insufficient repayment capacity", () => {
     const input = createInput();
 
-    input.applicant.employmentDurationMonths = 6;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.riskGrade, RiskGrade.MEDIUM);
-
-    assert.ok(
-      result.reasons.some(
-        ({ code }) => code === "UNSTABLE_EMPLOYMENT"
-      )
-    );
-  });
-
-  it("flags insufficient repayment capacity", () => {
-    const input = createInput();
-
-    input.eligibility.residualIncomeAfterEMI = 5000;
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.riskGrade, RiskGrade.HIGH);
-
-    assert.ok(
-      result.reasons.some(
-        ({ code }) => code === "INSUFFICIENT_RESIDUAL_INCOME"
-      )
-    );
-  });
-
-  it("accepts residual income equal to the minimum", () => {
-    const input = createInput();
-
-    input.eligibility.residualIncomeAfterEMI =
-      input.policy.minResidualIncome;
+    input.eligibility.residualIncomeAfterEMI = -5000;
 
     const result = evaluateRisk(input);
 
     assert.ok(
-      !result.reasons.some(
-        ({ code }) => code === "INSUFFICIENT_RESIDUAL_INCOME"
-      )
+      result.reasons.some(
+        (reason) =>
+          reason.code === "INSUFFICIENT_RESIDUAL_INCOME" &&
+          reason.severity === "CRITICAL",
+      ),
     );
   });
 
-  it("flags negative net worth", () => {
+  it("identifies zero residual income", () => {
+    const input = createInput();
+
+    input.eligibility.residualIncomeAfterEMI = 0;
+
+    const result = evaluateRisk(input);
+
+    assert.ok(
+      result.reasons.some(
+        (reason) => reason.code === "NO_RESIDUAL_INCOME",
+      ),
+    );
+  });
+
+  it("identifies negative net worth", () => {
     const input = createInput();
 
     input.financials.netWorth = -100000;
 
     const result = evaluateRisk(input);
 
-    assert.equal(result.riskGrade, RiskGrade.MEDIUM);
-
     assert.ok(
       result.reasons.some(
-        ({ code }) => code === "NEGATIVE_NET_WORTH"
-      )
+        (reason) => reason.code === "NEGATIVE_NET_WORTH",
+      ),
+    );
+  });
+
+  it("does not flag positive net worth", () => {
+    const result = evaluateRisk(createInput());
+
+    assert.equal(
+      result.reasons.some(
+        (reason) => reason.code === "NEGATIVE_NET_WORTH",
+      ),
+      false,
     );
   });
 });
 
-// 6. Financial Assessment and Eligibility integration logic
+// 4. Underwriting status tests
 
-describe("Risk Evaluation - Upstream Module Rules", () => {
-  it("flags incomplete financial assessment", () => {
+describe("Risk Evaluation - Underwriting Status", () => {
+  it("identifies incomplete financial assessments", () => {
     const input = createInput();
 
-    input.financialAssessmentStatus = "PENDING";
+    input.financialAssessmentStatus = "REQUIRES_REVIEW";
 
     const result = evaluateRisk(input);
 
-    assert.equal(result.riskGrade, RiskGrade.MEDIUM);
-
     assert.ok(
       result.reasons.some(
-        ({ code }) => code === "ASSESSMENT_REQUIRES_REVIEW"
-      )
+        (reason) =>
+          reason.code === "ASSESSMENT_REQUIRES_REVIEW",
+      ),
     );
   });
 
-  it("preserves financial assessment warning flags", () => {
+  it("includes financial assessment flags", () => {
     const input = createInput();
 
     input.financialAssessmentFlags = [
@@ -381,105 +228,68 @@ describe("Risk Evaluation - Upstream Module Rules", () => {
 
     const result = evaluateRisk(input);
 
-    assert.equal(result.riskGrade, RiskGrade.MEDIUM);
-
     assert.ok(
       result.reasons.some(
-        ({ code }) => code === "ASSESSMENT_INCOME_VARIANCE"
-      )
+        (reason) =>
+          reason.code === "ASSESSMENT_INCOME_VARIANCE" &&
+          reason.severity === "WARNING",
+      ),
     );
   });
 
-  it("classifies critical assessment flags as HIGH risk", () => {
-    const input = createInput();
-
-    input.financialAssessmentFlags = [
-      {
-        code: "INSUFFICIENT_INCOME",
-        message: "Income is insufficient",
-        severity: "CRITICAL",
-      },
-    ];
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.riskGrade, RiskGrade.HIGH);
-  });
-
-  it("does not downgrade risk for informational flags", () => {
-    const input = createInput();
-
-    input.financialAssessmentFlags = [
-      {
-        code: "VERIFIED",
-        message: "Financial information verified",
-        severity: "INFO",
-      },
-    ];
-
-    const result = evaluateRisk(input);
-
-    assert.equal(result.riskGrade, RiskGrade.LOW);
-  });
-
-  it("classifies ineligible applicants as HIGH risk", () => {
+  it("identifies ineligible applications", () => {
     const input = createInput();
 
     input.eligibilityStatus = "NOT_ELIGIBLE";
 
     const result = evaluateRisk(input);
 
-    assert.equal(result.riskGrade, RiskGrade.HIGH);
-    assert.equal(result.recommendation, "RECOMMEND_REJECTION");
+    assert.ok(
+      result.reasons.some(
+        (reason) =>
+          reason.code === "NOT_ELIGIBLE" &&
+          reason.severity === "CRITICAL",
+      ),
+    );
+
+    assert.equal(result.recommendation, "MANUAL_REVIEW");
   });
 
-  it("classifies conditionally eligible applicants as MEDIUM risk", () => {
+  it("identifies conditional eligibility", () => {
     const input = createInput();
 
     input.eligibilityStatus = "CONDITIONALLY_ELIGIBLE";
 
     const result = evaluateRisk(input);
 
-    assert.equal(result.riskGrade, RiskGrade.MEDIUM);
-    assert.equal(result.recommendation, "MANUAL_REVIEW");
+    assert.ok(
+      result.reasons.some(
+        (reason) =>
+          reason.code === "CONDITIONAL_ELIGIBILITY",
+      ),
+    );
   });
 });
 
-// 7. Schema validation
+// 5. Input validation tests
 
-describe("Risk Evaluation - Schema Validation", () => {
-  it("accepts valid risk evaluation input", () => {
+describe("Risk Evaluation - Input Validation", () => {
+  it("accepts valid risk input", () => {
     assert.equal(
       riskEvaluationInputSchema.safeParse(createInput()).success,
-      true
+      true,
     );
   });
 
-  it("rejects credit scores below 300", () => {
+  it("rejects invalid application IDs", () => {
     const input = createInput();
 
-    input.applicant.creditScore = 299;
+    input.applicationId = "invalid-id";
 
     assert.equal(
       riskEvaluationInputSchema.safeParse(input).success,
-      false
+      false,
     );
-  });
-
-  it("rejects credit scores above 900", () => {
-    const input = createInput();
-
-    input.applicant.creditScore = 901;
-
-    assert.throws(() => evaluateRisk(input));
-  });
-
-  it("rejects fractional employment duration", () => {
-    const input = createInput();
-
-    input.applicant.employmentDurationMonths = 12.5;
-
-    assert.throws(() => evaluateRisk(input));
   });
 
   it("rejects negative monthly income", () => {
@@ -487,7 +297,10 @@ describe("Risk Evaluation - Schema Validation", () => {
 
     input.financials.totalMonthlyIncome = -1000;
 
-    assert.throws(() => evaluateRisk(input));
+    assert.equal(
+      riskEvaluationInputSchema.safeParse(input).success,
+      false,
+    );
   });
 
   it("rejects non-finite financial values", () => {
@@ -495,7 +308,32 @@ describe("Risk Evaluation - Schema Validation", () => {
 
     input.financials.netWorth = Infinity;
 
-    assert.throws(() => evaluateRisk(input));
+    assert.equal(
+      riskEvaluationInputSchema.safeParse(input).success,
+      false,
+    );
+  });
+
+  it("rejects negative employment duration", () => {
+    const input = createInput();
+
+    input.applicant.employmentDurationMonths = -1;
+
+    assert.equal(
+      riskEvaluationInputSchema.safeParse(input).success,
+      false,
+    );
+  });
+
+  it("rejects fractional employment duration", () => {
+    const input = createInput();
+
+    input.applicant.employmentDurationMonths = 12.5;
+
+    assert.equal(
+      riskEvaluationInputSchema.safeParse(input).success,
+      false,
+    );
   });
 
   it("rejects negative projected FOIR", () => {
@@ -503,76 +341,142 @@ describe("Risk Evaluation - Schema Validation", () => {
 
     input.eligibility.projectedFOIR = -10;
 
-    assert.throws(() => evaluateRisk(input));
-  });
-
-  it("rejects invalid risk policy thresholds", () => {
-    const { policy } = createInput();
-
-    policy.lowRiskMinScore = 40;
-    policy.mediumRiskMinScore = 60;
-
-    assert.equal(riskPolicySchema.safeParse(policy).success, false);
-  });
-
-  it("rejects a zero maximum FOIR policy", () => {
-    const { policy } = createInput();
-
-    policy.maxFOIR = 0;
-
-    assert.equal(riskPolicySchema.safeParse(policy).success, false);
-  });
-
-  it("rejects empty application IDs", () => {
-    const input = createInput();
-
-    input.applicationId = "";
-
-    assert.throws(() => evaluateRisk(input));
-  });
-
-  it("accepts a valid application ObjectId", () => {
     assert.equal(
-      riskCalculationRequestSchema.safeParse({
-        applicationId: "507f1f77bcf86cd799439011",
-      }).success,
-      true
+      riskEvaluationInputSchema.safeParse(input).success,
+      false,
     );
   });
 
-  it("rejects invalid risk record IDs", () => {
+  it("rejects negative requested EMI", () => {
+    const input = createInput();
+
+    input.eligibility.requestedEMI = -1000;
+
+    assert.equal(
+      riskEvaluationInputSchema.safeParse(input).success,
+      false,
+    );
+  });
+
+  it("rejects unsupported credit score input", () => {
+    const input = createInput();
+
+    assert.equal(
+      riskEvaluationInputSchema.safeParse({
+        ...input,
+        applicant: {
+          ...input.applicant,
+          creditScore: 850,
+        },
+      }).success,
+      false,
+    );
+  });
+
+  it("rejects unsupported risk policy input", () => {
+    assert.equal(
+      riskEvaluationInputSchema.safeParse({
+        ...createInput(),
+        policy: {},
+      }).success,
+      false,
+    );
+  });
+
+  it("rejects client-supplied risk grades", () => {
+    assert.equal(
+      riskEvaluationInputSchema.safeParse({
+        ...createInput(),
+        riskGrade: RiskGrade.LOW,
+      }).success,
+      false,
+    );
+  });
+});
+
+// 6. API request validation tests
+
+describe("Risk Evaluation - Request Validation", () => {
+  it("accepts valid calculation requests", () => {
+    assert.equal(
+      riskCalculationRequestSchema.safeParse({
+        applicationId: APPLICATION_ID,
+      }).success,
+      true,
+    );
+  });
+
+  it("rejects missing application IDs", () => {
+    assert.equal(
+      riskCalculationRequestSchema.safeParse({}).success,
+      false,
+    );
+  });
+
+  it("rejects invalid calculation identifiers", () => {
+    assert.equal(
+      riskCalculationRequestSchema.safeParse({
+        applicationId: "invalid-id",
+      }).success,
+      false,
+    );
+  });
+
+  it("rejects client-supplied numerical scores", () => {
+    assert.equal(
+      riskCalculationRequestSchema.safeParse({
+        applicationId: APPLICATION_ID,
+        totalScore: 100,
+      }).success,
+      false,
+    );
+  });
+
+  it("accepts valid risk record identifiers", () => {
+    assert.equal(
+      riskIdParamsSchema.safeParse({
+        id: APPLICATION_ID,
+      }).success,
+      true,
+    );
+  });
+
+  it("rejects invalid risk record identifiers", () => {
     assert.equal(
       riskIdParamsSchema.safeParse({
         id: "invalid-id",
       }).success,
-      false
+      false,
     );
   });
 
-  it("rejects client-supplied risk scores", () => {
+  it("accepts valid pagination", () => {
     assert.equal(
-      riskCalculationRequestSchema.safeParse({
-        applicationId: "507f1f77bcf86cd799439011",
-        totalScore: 100,
+      riskPaginationSchema.safeParse({
+        page: 1,
+        limit: 10,
       }).success,
-      false
+      true,
     );
   });
 
-  it("applies default pagination values", () => {
-    assert.deepEqual(riskPaginationSchema.parse({}), {
-      page: 1,
-      limit: 10,
-    });
-  });
-
-  it("rejects invalid pagination values", () => {
+  it("rejects invalid page numbers", () => {
     assert.equal(
       riskPaginationSchema.safeParse({
         page: 0,
+        limit: 10,
+      }).success,
+      false,
+    );
+  });
+
+  it("rejects invalid pagination limits", () => {
+    assert.equal(
+      riskPaginationSchema.safeParse({
+        page: 1,
         limit: 101,
       }).success,
-      false
+      false,
     );
   });
 });

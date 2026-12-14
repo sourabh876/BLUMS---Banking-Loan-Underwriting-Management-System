@@ -58,8 +58,11 @@ interface TestUser {
   role: TestRole;
 }
 
-type TestRequest = Request & {
-  user?: TestUser;
+type TestRequest = Omit<Request, "authUser"> & {
+  authUser?: TestUser & {
+    email: string;
+    status: "ACTIVE";
+  };
 };
 
 type AssessmentBody = ReturnType<typeof createMockAssessmentBody>;
@@ -147,7 +150,11 @@ const authenticate: RequestHandler = (req, res, next) => {
     return;
   }
 
-  (req as TestRequest).user = user;
+ (req as TestRequest).authUser = {
+  ...user,
+  email: `${user.id.toLowerCase()}@example.com`,
+  status: "ACTIVE",
+};
   next();
 };
 
@@ -157,7 +164,7 @@ const authorizeRoles = (...roles: TestRole[]): RequestHandler => {
   const allowedRoles = new Set(roles);
 
   return (req, res, next) => {
-    const user = (req as TestRequest).user;
+    const user = (req as TestRequest).authUser;
 
     if (!user || !allowedRoles.has(user.role)) {
       res.status(403).json({
@@ -175,7 +182,7 @@ const authorizeRoles = (...roles: TestRole[]): RequestHandler => {
 // Test-only application access authorization
 
 const authorizeApplicationAccess: RequestHandler = (req, res, next) => {
-  const user = (req as TestRequest).user;
+  const user = (req as TestRequest).authUser;
   const applicationId = req.params.applicationId;
 
   if (

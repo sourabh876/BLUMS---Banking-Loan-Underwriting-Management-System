@@ -42,10 +42,12 @@ const OTHER_RISK_ID =
 
 type TestRole = "ANALYST" | "APPROVER" | "APPLICANT" | "ADMIN";
 
-type TestRequest = Request & {
-  user?: {
+type TestRequest = Omit<Request, "authUser"> & {
+  authUser?: {
     id: string;
+    email: string;
     role: TestRole;
+    status: "ACTIVE";
   };
 };
 
@@ -84,10 +86,12 @@ const authenticate: RequestHandler = (req, res, next) => {
     return;
   }
 
-  (req as TestRequest).user = {
-    id: ANALYST_ID,
-    role,
-  };
+(req as TestRequest).authUser = {
+  id: ANALYST_ID,
+  email: "analyst@example.com",
+  role,
+  status: "ACTIVE",
+};
 
   next();
 };
@@ -98,7 +102,7 @@ const authorizeRoles = (
   ...roles: TestRole[]
 ): RequestHandler => {
   return (req, res, next) => {
-    const role = (req as TestRequest).user?.role;
+    const role = (req as TestRequest).authUser?.role;
 
     if (!role || !roles.includes(role)) {
       res.status(403).json({
@@ -169,19 +173,9 @@ const dependencies: RiskRouteDependencies = {
 
   authorizeListAccess: authorizeRoles("ADMIN"),
 
-  getApplicationById: async (applicationId) => ({
-    applicationId,
-    creditScore: 850,
-  }),
-
-  getRiskPolicy: async () => ({
-    minCreditScore: 650,
-    maxFOIR: 50,
-    minEmploymentDurationMonths: 12,
-    minResidualIncome: 10000,
-    lowRiskMinScore: 75,
-    mediumRiskMinScore: 50,
-  }),
+getApplicationById: async (applicationId) => ({
+  applicationId,
+}),
 };
 
 // 6. Test server helpers
@@ -662,7 +656,7 @@ describe("Risk Evaluation - Service Protection", () => {
   it("rejects missing service providers", async () => {
     const invalidDependencies = {
       ...dependencies,
-      getRiskPolicy: undefined,
+     getApplicationById: undefined,
     } as unknown as RiskRouteDependencies;
 
     await assert.rejects(
@@ -704,15 +698,15 @@ describe("Risk Evaluation - Service Protection", () => {
     );
   });
 
-  it("rejects router creation without policy provider", () => {
+  it("rejects router creation without application provider", () => {
     const invalidDependencies = {
       ...dependencies,
-      getRiskPolicy: undefined,
+      getApplicationById: undefined,
     } as unknown as RiskRouteDependencies;
 
     assert.throws(
       () => createRiskRouter(invalidDependencies),
-      /Missing risk service dependencies/,
+     /Missing risk application provider/
     );
   });
 });

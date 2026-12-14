@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import express, { type RequestHandler } from "express";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type {} from "../../src/types/express.js";
 
 import {
   createApprovalRouter,
@@ -36,6 +37,13 @@ const authenticate: RequestHandler = (req, res, next) => {
     return;
   }
 
+  req.authUser = {
+    id: USER_ID,
+    email: "admin@example.com",
+    role: "ADMIN",
+    status: "ACTIVE",
+  };
+
   next();
 };
 
@@ -52,7 +60,7 @@ function createDependencies(
     authorizeApprovalAccess: allow,
     authorizeListAccess: allow,
 
-    getAuthenticatedUserId: () => USER_ID,
+    getAuthenticatedUserId: (req) => req.authUser?.id,
 
     getApplicationById: async () => null,
 

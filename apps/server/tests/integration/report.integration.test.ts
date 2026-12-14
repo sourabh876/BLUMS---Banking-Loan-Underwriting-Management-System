@@ -7,7 +7,7 @@ import express, {
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ZodError } from "zod";
-
+import type { } from "../../src/types/express.js";
 import { ReportType } from "@blums/shared";
 
 import {
@@ -47,6 +47,18 @@ const authenticate: RequestHandler = (
     return;
   }
 
+  req.authUser = {
+    id: token === "Bearer admin-token"
+      ? "test-admin"
+      : "test-applicant",
+    email: token === "Bearer admin-token"
+      ? "admin@example.com"
+      : "applicant@example.com",
+    role: token === "Bearer admin-token"
+      ? "ADMIN"
+      : "CUSTOMER",
+    status: "ACTIVE",
+  };
   next();
 };
 
@@ -56,9 +68,7 @@ const authorizeReportAccess: RequestHandler = (
   res,
   next,
 ) => {
-  if (
-    req.headers.authorization !== "Bearer admin-token"
-  ) {
+  if (req.authUser?.role !== "ADMIN") {
     res.status(403).json({
       success: false,
       message: "Forbidden",
@@ -74,10 +84,7 @@ const dependencies: ReportRouteDependencies = {
   authenticate,
   authorizeReportAccess,
 
-  getAuthenticatedUserId: (req) =>
-    req.headers.authorization === "Bearer admin-token"
-      ? "test-admin"
-      : undefined,
+  getAuthenticatedUserId: (req) => req.authUser?.id,
 
   getApplicationById: async () => null,
 
@@ -134,16 +141,16 @@ before(async () => {
 
   app.use(errorHandler);
 
-await new Promise<void>((resolve, reject) => {
-  server = app.listen(0, "127.0.0.1", (error?: Error) => {
-    if (error) {
-      reject(error);
-      return;
-    }
+  await new Promise<void>((resolve, reject) => {
+    server = app.listen(0, "127.0.0.1", (error?: Error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
 
-    resolve();
+      resolve();
+    });
   });
-});
 
   const address = server.address() as AddressInfo;
 

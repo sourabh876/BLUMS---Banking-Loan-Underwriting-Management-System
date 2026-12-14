@@ -27,19 +27,14 @@ import {
 
 // 1. Authenticated request contract
 
-type AuthenticatedRequest = Request & {
-  user?: {
-    id?: string;
-    role?: string;
-  };
-};
+type AuthenticatedRequest = Request;
 
 // 2. Extract authenticated user ID
 
 const getUserId = (
   req: AuthenticatedRequest,
 ): string => {
-  const userId = req.user?.id;
+  const userId = req.authUser?.id;
 
   if (
     typeof userId !== "string" ||

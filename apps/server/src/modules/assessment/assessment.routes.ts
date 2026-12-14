@@ -1,19 +1,10 @@
+import mongoose from "mongoose";
+import { Router, type RequestHandler } from "express";
 
-/**
- * BLUMS - Financial Assessment Routes
- * Part B: Decision & Analytics
- */
+import { LoanApplication } from "../loan-applications/loan-application.model.js";
+import { assessmentController } from "./assessment.controller.js";
 
-import {
-  Router,
-  type RequestHandler,
-} from "express";
-
-import {
-  assessmentController,
-} from "./assessment.controller.js";
-
-// 1. Security middleware contract
+// 1. Route dependencies
 export interface AssessmentRouteDependencies {
   authenticate: RequestHandler;
   authorizeWrite: RequestHandler;
@@ -21,7 +12,53 @@ export interface AssessmentRouteDependencies {
   authorizeApplicationAccess: RequestHandler;
 }
 
-// 2. Create protected assessment router
+// 2. Validate application access
+export const authorizeApplicationAccess: RequestHandler =
+  async (req, res, next) => {
+    try {
+      const applicationId =
+        req.params.applicationId ??
+        req.body?.applicationId;
+
+      if (
+        typeof applicationId !== "string" ||
+        !mongoose.isObjectIdOrHexString(applicationId)
+      ) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid application ID.",
+        });
+        return;
+      }
+
+      const application = await LoanApplication
+        .findById(applicationId)
+        .select("status")
+        .lean();
+
+      if (!application) {
+        res.status(404).json({
+          success: false,
+          message: "Loan application not found.",
+        });
+        return;
+      }
+
+      if (application.status === "DRAFT") {
+        res.status(403).json({
+          success: false,
+          message: "Application access denied.",
+        });
+        return;
+      }
+
+      next();
+    } catch (error) {
+      next(error);
+    }
+  };
+
+// 3. Assessment routes
 export const createAssessmentRouter = (
   dependencies: AssessmentRouteDependencies,
 ): Router => {
@@ -34,15 +71,8 @@ export const createAssessmentRouter = (
     authorizeApplicationAccess,
   } = dependencies;
 
-  // 3. Require authentication for all assessment routes
   router.use(authenticate);
 
-  /**
-   * POST /api/v1/assessment/:applicationId
-   *
-   * Create or update a financial assessment.
-   * Access: Authorized Credit Analyst.
-   */
   router.post(
     "/:applicationId",
     authorizeWrite,
@@ -50,21 +80,14 @@ export const createAssessmentRouter = (
     assessmentController.createOrUpdateAssessment,
   );
 
-  /**
-   * GET /api/v1/assessment/:applicationId
-   *
-   * Retrieve an existing financial assessment.
-   * Access: Authorized staff.
-   */
-  router.get(
-    "/:applicationId",
-    authorizeRead,
-    authorizeApplicationAccess,
-    assessmentController.getAssessmentByApplicationId,
-  );
+router.get(
+  "/:applicationId",
+  authorizeRead,
+  authorizeApplicationAccess,
+  assessmentController.getAssessmentByApplicationId,
+);
 
   return router;
 };
 
-// 4. Default export
 export default createAssessmentRouter;

@@ -17,7 +17,10 @@ import {
 const router = Router();
 
 // All application endpoints require authentication.
-router.use(authenticate);
+router.use(
+  ["/loan-applications", "/admin/loan-applications"],
+  authenticate
+);
 
 // Customer can create an application.
 router.post(

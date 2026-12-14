@@ -1,34 +1,23 @@
 import { z } from "zod";
 
+import type { RiskEvaluationInput } from "../types/risk.types.js";
+
 const nonNegative = z.number().finite().nonnegative();
-const percentage = z.number().finite().min(0).max(100);
+
 const months = z.number().int().nonnegative();
-const creditScore = z.number().int().min(300).max(900);
-const objectId = z.string().regex(/^[a-f\d]{24}$/i);
+
+const objectId = z.string().trim().regex(/^[a-f\d]{24}$/i);
+
+// 1. Applicant details
 
 export const riskApplicantSchema = z.object({
-  creditScore: creditScore.nullable(),
   employmentDurationMonths: months,
 }).strict();
 
-export const riskPolicySchema = z.object({
-  minCreditScore: creditScore,
-  maxFOIR: percentage.positive(),
-  minEmploymentDurationMonths: months,
-  minResidualIncome: nonNegative,
-  lowRiskMinScore: percentage,
-  mediumRiskMinScore: percentage,
-}).strict().refine(
-  (policy) =>
-    policy.lowRiskMinScore > policy.mediumRiskMinScore,
-  {
-    message: "Invalid risk score thresholds",
-    path: ["lowRiskMinScore"],
-  }
-);
+// 2. Risk evaluation input
 
 export const riskEvaluationInputSchema = z.object({
-  applicationId: z.string().trim().min(1),
+  applicationId: objectId,
 
   applicant: riskApplicantSchema,
 
@@ -48,7 +37,11 @@ export const riskEvaluationInputSchema = z.object({
     z.object({
       code: z.string().min(1),
       message: z.string().min(1),
-      severity: z.enum(["INFO", "WARNING", "CRITICAL"]),
+      severity: z.enum([
+        "INFO",
+        "WARNING",
+        "CRITICAL",
+      ]),
     }).strict()
   ),
 
@@ -63,17 +56,21 @@ export const riskEvaluationInputSchema = z.object({
     "CONDITIONALLY_ELIGIBLE",
     "NOT_ELIGIBLE",
   ]),
+}).strict() satisfies z.ZodType<RiskEvaluationInput>;
 
-  policy: riskPolicySchema,
-}).strict();
+// 3. Calculate risk request
 
 export const riskCalculationRequestSchema = z.object({
   applicationId: objectId,
 }).strict();
 
+// 4. Risk record ID validation
+
 export const riskIdParamsSchema = z.object({
   id: objectId,
 }).strict();
+
+// 5. Pagination validation
 
 export const riskPaginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),

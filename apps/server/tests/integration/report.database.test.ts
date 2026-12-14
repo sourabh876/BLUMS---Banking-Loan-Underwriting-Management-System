@@ -18,6 +18,7 @@ import mongoose, { Types } from "mongoose";
 import {
   ReportType,
   ReportFormat,
+  ApprovalStatus,
   type LoanSummary,
 } from "@blums/shared";
 
@@ -30,9 +31,22 @@ import {
   getReportById,
   getReportsByApplicationId,
   getAllReports,
+  getLoanSummary,
   ReportServiceError,
   type ReportDependencies,
 } from "../../src/modules/reports/report.service.js";
+
+import {
+  LoanApplication,
+} from "../../src/modules/loan-applications/loan-application.model.js";
+
+import {
+  ApprovalModel,
+} from "../../src/modules/approval/approval.model.js";
+
+import {
+  RiskModel,
+} from "../../src/modules/risk/risk.model.js";
 
 import {
   exportReport,
@@ -106,7 +120,12 @@ before(async () => {
 
   assertTestDatabase();
 
-  await ReportModel.init();
+  await Promise.all([
+  ReportModel.init(),
+  LoanApplication.init(),
+  ApprovalModel.init(),
+  RiskModel.init(),
+]);
 });
 
 // 6. Clean test records before each test
@@ -114,7 +133,12 @@ before(async () => {
 beforeEach(async () => {
   assertTestDatabase();
 
-  await ReportModel.deleteMany({});
+  await Promise.all([
+    ReportModel.deleteMany({}).exec(),
+    LoanApplication.deleteMany({}).exec(),
+    ApprovalModel.deleteMany({}).exec(),
+    RiskModel.deleteMany({}).exec(),
+  ]);
 });
 
 // 7. Cleanup test database
@@ -521,5 +545,120 @@ describe("Loan Reports - Database Export", () => {
         error instanceof ReportServiceError &&
         error.status === 404,
     );
+  });
+});
+
+  // 13. Actual loan summary calculation tests
+
+describe("Loan Reports - Actual Summary", () => {
+
+  // Test 1: Empty database
+
+  it("returns zero totals when no applications exist", async () => {
+    const summary = await getLoanSummary();
+
+    assert.equal(summary.totalApplications, 0);
+    assert.equal(summary.approvedApplications, 0);
+    assert.equal(summary.totalRequestedAmount, 0);
+    assert.equal(summary.totalApprovedAmount, 0);
+    assert.equal(summary.approvalRate, 0);
+  });
+
+  // Test 2: Pending application
+
+  it("calculates pending application totals correctly", async () => {
+    assertTestDatabase();
+
+    await LoanApplication.collection.insertOne({
+      _id: new Types.ObjectId(APPLICATION_ID),
+      requestedAmount: 500000,
+      status: "SUBMITTED",
+    });
+
+    const summary = await getLoanSummary();
+
+    assert.equal(summary.totalApplications, 1);
+    assert.equal(summary.pendingApplications, 1);
+    assert.equal(summary.totalRequestedAmount, 500000);
+    assert.equal(summary.totalApprovedAmount, 0);
+    assert.equal(summary.approvalRate, 0);
+  });
+
+  // Test 3: Approved amount unavailable
+
+  it("returns null when approved lending amounts are unavailable", async () => {
+    assertTestDatabase();
+
+    await LoanApplication.collection.insertOne({
+      _id: new Types.ObjectId(APPLICATION_ID),
+      requestedAmount: 500000,
+      status: "SUBMITTED",
+    });
+
+    await ApprovalModel.collection.insertOne({
+      applicationId: new Types.ObjectId(APPLICATION_ID),
+      status: ApprovalStatus.APPROVED,
+    });
+
+    const summary = await getLoanSummary();
+
+    assert.equal(summary.totalApplications, 1);
+    assert.equal(summary.approvedApplications, 1);
+    assert.equal(summary.totalRequestedAmount, 500000);
+    assert.equal(summary.totalApprovedAmount, null);
+    assert.equal(summary.approvalRate, 100);
+  });
+
+  // Test 4: Exclude draft applications
+
+  it("excludes draft applications from summary totals", async () => {
+    assertTestDatabase();
+
+    await LoanApplication.collection.insertOne({
+      _id: new Types.ObjectId(APPLICATION_ID),
+      requestedAmount: 500000,
+      status: "DRAFT",
+    });
+
+    const summary = await getLoanSummary();
+
+    assert.equal(summary.totalApplications, 0);
+    assert.equal(summary.totalRequestedAmount, 0);
+    assert.equal(summary.totalApprovedAmount, 0);
+  });
+
+  // Test 5: Mixed application summary
+
+  it("calculates approval percentage correctly", async () => {
+    assertTestDatabase();
+
+    await LoanApplication.collection.insertMany([
+  {
+    _id: new Types.ObjectId(APPLICATION_ID),
+    applicationNumber: "TEST-APP-001",
+    requestedAmount: 500000,
+    status: "SUBMITTED",
+  },
+  {
+    _id: new Types.ObjectId(OTHER_APPLICATION_ID),
+    applicationNumber: "TEST-APP-002",
+    requestedAmount: 300000,
+    status: "SUBMITTED",
+  },
+]);
+
+    await ApprovalModel.collection.insertOne({
+      applicationId: new Types.ObjectId(APPLICATION_ID),
+      status: ApprovalStatus.APPROVED,
+    });
+
+    const summary = await getLoanSummary();
+
+    assert.equal(summary.totalApplications, 2);
+    assert.equal(summary.approvedApplications, 1);
+    assert.equal(summary.pendingApplications, 1);
+    assert.equal(summary.totalRequestedAmount, 800000);
+    assert.equal(summary.totalApprovedAmount, null);
+    assert.equal(summary.approvalRate, 50);
   });
 });

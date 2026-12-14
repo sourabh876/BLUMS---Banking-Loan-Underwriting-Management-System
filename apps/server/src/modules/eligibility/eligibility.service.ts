@@ -48,6 +48,7 @@ import type {
   EligibilityHistoryQuery,
 } from "./eligibility.validation.js";
 
+
 // ==================================================
 // 1. Service error codes
 // ==================================================
@@ -92,18 +93,14 @@ export class EligibilityServiceError extends Error {
 
 export interface EligibilityApplicationData {
   applicationId: string;
-  age: number;
   loan: LoanEligibilityRequest;
+  policy: EligibilityPolicy;
 }
 
 export interface EligibilityDependencies {
   getApplicationById: (
     applicationId: string,
   ) => Promise<EligibilityApplicationData | null>;
-
-  getEligibilityPolicy: (
-    loanType: string,
-  ) => Promise<EligibilityPolicy | null>;
 }
 
 // ==================================================
@@ -245,14 +242,11 @@ export const createEligibility = async (
 
   if (
     !dependencies ||
-    typeof dependencies.getApplicationById !==
-      "function" ||
-    typeof dependencies.getEligibilityPolicy !==
-      "function"
+    typeof dependencies.getApplicationById !== "function"
   ) {
     throw new EligibilityServiceError(
       "ELIGIBILITY_DEPENDENCY_UNAVAILABLE",
-      "Eligibility application or policy provider is unavailable",
+      "Eligibility application provider is unavailable",
       503,
     );
   }
@@ -320,17 +314,14 @@ export const createEligibility = async (
     );
   }
 
-  // Retrieve trusted lending policy.
-  const policy =
-    await dependencies.getEligibilityPolicy(
-      application.loan.loanType,
-    );
+  // Retrieve loan product limits from the application.
+  const policy = application.policy;
 
   if (!policy) {
     throw new EligibilityServiceError(
       "POLICY_NOT_FOUND",
-      "Eligibility policy not found for the selected loan type",
-      404,
+      "Loan product limits are unavailable",
+      422,
     );
   }
 
@@ -339,11 +330,8 @@ export const createEligibility = async (
     applicationId,
 
     applicant: {
-      age: application.age,
-
       employmentDurationMonths:
-        assessment.income
-          .employmentDurationMonths,
+        assessment.income.employmentDurationMonths,
     },
 
     loan: {
@@ -558,7 +546,7 @@ export const getEligibilityHistory = async (
 export const getAllEligibilities = async (
   query: EligibilityQuery,
 ): Promise<PaginatedEligibilityResponse> => {
- const filter: QueryFilter<EligibilityDocument> = {};
+  const filter: QueryFilter<EligibilityDocument> = {};
 
   if (query.applicationId) {
     filter.applicationId =

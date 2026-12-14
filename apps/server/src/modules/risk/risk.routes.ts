@@ -3,17 +3,18 @@
  * Part B: Decision & Analytics
  */
 
-import {
-  Router,
-  type RequestHandler,
-} from "express";
+import mongoose from "mongoose";
+import { Router, type RequestHandler } from "express";
+
+import { authorizeRoles } from "../auth/role.middleware.js";
+import { LoanApplication } from "../loan-applications/loan-application.model.js";
+
+import { createRiskController } from "./risk.controller.js";
 
 import {
-  createRiskController,
-} from "./risk.controller.js";
-
-import type {
-  RiskDependencies,
+  riskService,
+  RiskServiceError,
+  type RiskDependencies,
 } from "./risk.service.js";
 
 // 1. Security and service dependencies
@@ -21,19 +22,80 @@ import type {
 export interface RiskRouteDependencies
   extends RiskDependencies {
   authenticate: RequestHandler;
-
   authorizeWrite: RequestHandler;
-
   authorizeRead: RequestHandler;
-
   authorizeApplicationAccess: RequestHandler;
-
   authorizeRiskAccess: RequestHandler;
-
   authorizeListAccess: RequestHandler;
 }
 
-// 2. Create protected risk router
+// 2. Risk record access middleware
+
+const authorizeRiskRoles = authorizeRoles(
+  "ADMIN",
+  "SUPER_ADMIN",
+);
+
+export const authorizeRiskAccess: RequestHandler = (
+  req,
+  res,
+  next,
+) => {
+  return authorizeRiskRoles(req, res, async (error?: unknown) => {
+    if (error) {
+      next(error);
+      return;
+    }
+
+    try {
+      const { id } = req.params;
+
+      // Validate risk record ID
+      if (
+        typeof id !== "string" ||
+        !mongoose.isObjectIdOrHexString(id)
+      ) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid risk evaluation ID.",
+        });
+        return;
+      }
+
+      // Retrieve risk evaluation
+      const risk = await riskService.getRiskById(id);
+
+      // Verify associated loan application
+      const application = await LoanApplication
+        .findById(risk.applicationId)
+        .select("status")
+        .lean();
+
+      if (!application || application.status === "DRAFT") {
+        res.status(403).json({
+          success: false,
+          message: "Application access denied.",
+        });
+        return;
+      }
+
+      next();
+    } catch (error) {
+      if (error instanceof RiskServiceError) {
+        res.status(error.statusCode).json({
+          success: false,
+          message: error.message,
+          code: error.code,
+        });
+        return;
+      }
+
+      next(error);
+    }
+  });
+};
+
+// 3. Create protected risk router
 
 export const createRiskRouter = (
   dependencies: RiskRouteDependencies,
@@ -53,8 +115,7 @@ export const createRiskRouter = (
     authorizeListAccess,
   } = dependencies;
 
-  // Fail closed if security is unavailable
-
+  // Verify required security middleware
   const requiredMiddleware = {
     authenticate,
     authorizeWrite,
@@ -74,34 +135,23 @@ export const createRiskRouter = (
     }
   }
 
-  // Verify required service providers
-
-  if (
-    typeof dependencies.getApplicationById !==
-      "function" ||
-    typeof dependencies.getRiskPolicy !==
-      "function"
-  ) {
-    throw new Error(
-      "Missing risk service dependencies",
-    );
-  }
+ // Verify required application provider
+if (
+  typeof dependencies.getApplicationById !== "function"
+) {
+  throw new Error(
+    "Missing risk application provider",
+  );
+}
 
   // Initialize controller
+  const controller = createRiskController(dependencies);
 
-  const controller =
-    createRiskController(dependencies);
-
-  // 3. Require authentication for all routes
-
+  // 4. Require authentication for all risk routes
   router.use(authenticate);
 
-  /**
-   * POST /api/v1/risk/calculate
-   *
-   * Calculate and save risk evaluation.
-   * Application ID is supplied in req.body.
-   */
+  // 5. Calculate and save risk evaluation
+  // POST /api/v1/risk/calculate
 
   router.post(
     "/calculate",
@@ -110,12 +160,8 @@ export const createRiskRouter = (
     controller.calculateRisk,
   );
 
-  /**
-   * GET /api/v1/risk
-   *
-   * Retrieve paginated risk evaluations.
-   * Restricted to authorized staff.
-   */
+  // 6. Retrieve all risk evaluations
+  // GET /api/v1/risk
 
   router.get(
     "/",
@@ -124,11 +170,8 @@ export const createRiskRouter = (
     controller.getAllRiskEvaluations,
   );
 
-  /**
-   * GET /api/v1/risk/application/:applicationId
-   *
-   * Retrieve risk evaluation by application ID.
-   */
+  // 7. Retrieve risk evaluation by application ID
+  // GET /api/v1/risk/application/:applicationId
 
   router.get(
     "/application/:applicationId",
@@ -137,11 +180,8 @@ export const createRiskRouter = (
     controller.getRiskByApplicationId,
   );
 
-  /**
-   * GET /api/v1/risk/:id
-   *
-   * Retrieve an individual risk evaluation.
-   */
+  // 8. Retrieve individual risk evaluation
+  // GET /api/v1/risk/:id
 
   router.get(
     "/:id",
@@ -153,6 +193,6 @@ export const createRiskRouter = (
   return router;
 };
 
-// 4. Default export
+// 9. Default export
 
 export default createRiskRouter;

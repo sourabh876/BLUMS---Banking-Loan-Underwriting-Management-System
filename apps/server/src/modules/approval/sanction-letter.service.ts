@@ -73,6 +73,8 @@ export const generateSanctionLetter = async (
     );
   }
 
+  // Verify loan eligibility
+
   if (eligibility.status !== "ELIGIBLE") {
     throw new ApprovalServiceError(
       "LOAN_NOT_ELIGIBLE",
@@ -81,46 +83,13 @@ export const generateSanctionLetter = async (
     );
   }
 
-  const approvalId = approval._id.toString();
+  // Prevent sanction letters with unconfirmed lending terms
 
-  // Prepare sanction letter details
-
-  return {
-    sanctionReference: `BLUMS-SL-${approvalId.toUpperCase()}`,
-
-    applicationId: approval.applicationId.toString(),
-
-    approvalId,
-
-    sanctionedAmount:
-      eligibility.loan.requestedAmount,
-
-    interestRate:
-  eligibility.loan.annualInterestRate,
-
-    tenureMonths:
-      eligibility.loan.tenureMonths,
-
-    monthlyEMI:
-      eligibility.metrics.requestedEMI,
-
-    approvedBy:
-      approval.decidedBy.toString(),
-
-    approvedAt:
-      approval.decidedAt,
-
-    currency: "INR",
-
-    status: "SANCTIONED",
-
-    termsAndConditions: [
-      "Loan disbursement is subject to document verification.",
-      "Repayment must follow the approved repayment schedule.",
-      "Interest and charges are subject to the applicable loan agreement.",
-      "The sanction does not constitute loan disbursement.",
-    ],
-  };
+  throw new ApprovalServiceError(
+    "SANCTION_TERMS_UNCONFIRMED",
+    "Confirmed lending terms are required to generate a sanction letter",
+    409,
+  );
 };
 
 // 3. Export sanction letter service

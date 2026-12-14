@@ -5,7 +5,6 @@ import {
   riskPaginationSchema,
   type RiskEvaluation,
   type RiskEvaluationInput,
-  type RiskPolicy,
 } from "@blums/shared";
 
 import {
@@ -37,7 +36,6 @@ export type RiskErrorCode =
   | "ASSESSMENT_NOT_READY"
   | "ELIGIBILITY_NOT_FOUND"
   | "STALE_ELIGIBILITY"
-  | "POLICY_NOT_FOUND"
   | "INVALID_RISK_DATA"
   | "INVALID_PAGINATION"
   | "RISK_NOT_FOUND"
@@ -61,21 +59,16 @@ export class RiskServiceError extends Error {
   }
 }
 
-// 3. Trusted application and policy providers
+// 3. Trusted application provider
 
 export interface RiskApplicationData {
   applicationId: string;
-  creditScore: number | null;
 }
 
 export interface RiskDependencies {
   getApplicationById: (
     applicationId: string,
   ) => Promise<RiskApplicationData | null>;
-
-  getRiskPolicy: (
-    loanType: string,
-  ) => Promise<RiskPolicy | null>;
 }
 
 // 4. Pagination response
@@ -151,7 +144,6 @@ const toRiskResponse = (
     eligibility: record.eligibility,
     eligibilityStatus: record.eligibilityStatus,
 
-    policy: record.policy,
 
     scoreBreakdown: record.scoreBreakdown,
     riskGrade: record.riskGrade,
@@ -240,16 +232,15 @@ export const createOrUpdateRisk = async (
   // Verify required providers
 
   if (
-    !dependencies ||
-    typeof dependencies.getApplicationById !== "function" ||
-    typeof dependencies.getRiskPolicy !== "function"
-  ) {
-    throw new RiskServiceError(
-      "RISK_DEPENDENCY_UNAVAILABLE",
-      "Risk application or policy provider is unavailable",
-      503,
-    );
-  }
+  !dependencies ||
+  typeof dependencies.getApplicationById !== "function"
+) {
+  throw new RiskServiceError(
+    "RISK_DEPENDENCY_UNAVAILABLE",
+    "Risk application provider is unavailable",
+    503,
+  );
+}
 
   // Retrieve independent records in parallel
 
@@ -309,58 +300,41 @@ export const createOrUpdateRisk = async (
     );
   }
 
-  // Retrieve trusted risk policy
-
-  const policy = await dependencies.getRiskPolicy(
-    eligibility.loan.loanType,
-  );
-
-  if (!policy) {
-    throw new RiskServiceError(
-      "POLICY_NOT_FOUND",
-      "Risk policy not found for the selected loan type",
-      404,
-    );
-  }
 
   // Prepare risk evaluation input
 
-  const riskInput: RiskEvaluationInput = {
-    applicationId,
+const riskInput: RiskEvaluationInput = {
+  applicationId,
 
-    applicant: {
-      creditScore: application.creditScore,
+  applicant: {
+    employmentDurationMonths:
+      assessment.income.employmentDurationMonths,
+  },
 
-      employmentDurationMonths:
-        assessment.income.employmentDurationMonths,
-    },
+  financials: {
+    totalMonthlyIncome:
+      assessment.metrics.totalMonthlyIncome,
 
-    financials: {
-      totalMonthlyIncome:
-        assessment.metrics.totalMonthlyIncome,
+    netWorth: assessment.metrics.netWorth,
+  },
 
-      netWorth: assessment.metrics.netWorth,
-    },
+  financialAssessmentStatus: assessment.status,
 
-    financialAssessmentStatus: assessment.status,
+  financialAssessmentFlags: assessment.flags,
 
-    financialAssessmentFlags: assessment.flags,
+  eligibility: {
+    projectedFOIR:
+      eligibility.metrics.projectedFOIR,
 
-    eligibility: {
-      projectedFOIR:
-        eligibility.metrics.projectedFOIR,
+    requestedEMI:
+      eligibility.metrics.requestedEMI,
 
-      requestedEMI:
-        eligibility.metrics.requestedEMI,
+    residualIncomeAfterEMI:
+      eligibility.metrics.residualIncomeAfterEMI,
+  },
 
-      residualIncomeAfterEMI:
-        eligibility.metrics.residualIncomeAfterEMI,
-    },
-
-    eligibilityStatus: eligibility.status,
-
-    policy,
-  };
+  eligibilityStatus: eligibility.status,
+};
 
   // Validate trusted data
 
@@ -370,7 +344,7 @@ export const createOrUpdateRisk = async (
   if (!validation.success) {
     throw new RiskServiceError(
       "INVALID_RISK_DATA",
-      "Application, assessment, eligibility or policy data is invalid",
+      "Application, assessment or eligibility data is invalid",
       422,
     );
   }

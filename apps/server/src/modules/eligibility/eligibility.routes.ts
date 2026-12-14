@@ -1,17 +1,16 @@
-
 /**
  * BLUMS - Eligibility Routes
  * Part B: Decision & Analytics
  */
 
-import {
-  Router,
-  type RequestHandler,
-} from "express";
+import mongoose from "mongoose";
+import { Router, type RequestHandler } from "express";
 
-import {
-  createEligibilityController,
-} from "./eligibility.controller.js";
+import { authorizeRoles } from "../auth/role.middleware.js";
+import { LoanApplication } from "../loan-applications/loan-application.model.js";
+
+import { EligibilityModel } from "./eligibility.model.js";
+import { createEligibilityController } from "./eligibility.controller.js";
 
 import type {
   EligibilityDependencies,
@@ -22,19 +21,82 @@ import type {
 export interface EligibilityRouteDependencies
   extends EligibilityDependencies {
   authenticate: RequestHandler;
-
   authorizeWrite: RequestHandler;
-
   authorizeRead: RequestHandler;
-
   authorizeApplicationAccess: RequestHandler;
-
   authorizeEligibilityAccess: RequestHandler;
-
   authorizeListAccess: RequestHandler;
 }
 
-// 2. Create protected eligibility router
+// 2. Eligibility record access middleware
+
+const authorizeEligibilityRoles = authorizeRoles(
+  "ADMIN",
+  "SUPER_ADMIN",
+);
+
+export const authorizeEligibilityAccess: RequestHandler = (
+  req,
+  res,
+  next,
+) => {
+  return authorizeEligibilityRoles(req, res, async (error?: unknown) => {
+    if (error) {
+      next(error);
+      return;
+    }
+
+    try {
+      const { eligibilityId } = req.params;
+
+      // Validate eligibility ID
+      if (
+        typeof eligibilityId !== "string" ||
+        !mongoose.isObjectIdOrHexString(eligibilityId)
+      ) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid eligibility ID.",
+        });
+        return;
+      }
+
+      // Find eligibility record
+      const eligibility = await EligibilityModel
+        .findById(eligibilityId)
+        .select("applicationId")
+        .lean();
+
+      if (!eligibility) {
+        res.status(404).json({
+          success: false,
+          message: "Eligibility record not found.",
+        });
+        return;
+      }
+
+      // Verify associated loan application
+      const application = await LoanApplication
+        .findById(eligibility.applicationId)
+        .select("status")
+        .lean();
+
+      if (!application || application.status === "DRAFT") {
+        res.status(403).json({
+          success: false,
+          message: "Application access denied.",
+        });
+        return;
+      }
+
+      next();
+    } catch (error) {
+      next(error);
+    }
+  });
+};
+
+// 3. Create protected eligibility router
 
 export const createEligibilityRouter = (
   dependencies: EligibilityRouteDependencies,
@@ -50,9 +112,7 @@ export const createEligibilityRouter = (
     authorizeListAccess,
   } = dependencies;
 
-  // Fail closed when security dependencies
-  // have not been configured.
-
+  // Verify required security middleware
   const requiredMiddleware = {
     authenticate,
     authorizeWrite,
@@ -72,33 +132,23 @@ export const createEligibilityRouter = (
     }
   }
 
+  // Verify required service dependency
   if (
-    typeof dependencies.getApplicationById !==
-      "function" ||
-    typeof dependencies.getEligibilityPolicy !==
-      "function"
+    typeof dependencies.getApplicationById !== "function"
   ) {
     throw new Error(
-      "Missing eligibility service dependencies",
+      "Missing eligibility application provider",
     );
   }
 
   // Initialize controller
+  const controller = createEligibilityController(dependencies);
 
-  const controller =
-    createEligibilityController(dependencies);
-
-  // 3. Require authentication for all routes
-
+  // 4. Require authentication for all eligibility routes
   router.use(authenticate);
 
-  /**
-   * POST /api/v1/eligibility/calculate
-   *
-   * Calculate and save loan eligibility.
-   *
-   * Application ID is supplied in req.body.
-   */
+  // 5. Calculate and save loan eligibility
+  // POST /api/v1/eligibility/calculate
 
   router.post(
     "/calculate",
@@ -107,13 +157,8 @@ export const createEligibilityRouter = (
     controller.calculateEligibility,
   );
 
-  /**
-   * GET /api/v1/eligibility
-   *
-   * Retrieve paginated eligibility records.
-   *
-   * Restricted to staff with global list access.
-   */
+  // 6. Retrieve all eligibility records
+  // GET /api/v1/eligibility
 
   router.get(
     "/",
@@ -122,11 +167,8 @@ export const createEligibilityRouter = (
     controller.getAllEligibilities,
   );
 
-  /**
-   * GET /api/v1/eligibility/application/:applicationId/latest
-   *
-   * Retrieve latest eligibility calculation.
-   */
+  // 7. Retrieve latest eligibility calculation
+  // GET /api/v1/eligibility/application/:applicationId/latest
 
   router.get(
     "/application/:applicationId/latest",
@@ -135,11 +177,8 @@ export const createEligibilityRouter = (
     controller.getLatestEligibility,
   );
 
-  /**
-   * GET /api/v1/eligibility/application/:applicationId/history
-   *
-   * Retrieve eligibility calculation history.
-   */
+  // 8. Retrieve eligibility calculation history
+  // GET /api/v1/eligibility/application/:applicationId/history
 
   router.get(
     "/application/:applicationId/history",
@@ -148,11 +187,8 @@ export const createEligibilityRouter = (
     controller.getEligibilityHistory,
   );
 
-  /**
-   * GET /api/v1/eligibility/:eligibilityId
-   *
-   * Retrieve an individual eligibility record.
-   */
+  // 9. Retrieve eligibility record by ID
+  // GET /api/v1/eligibility/:eligibilityId
 
   router.get(
     "/:eligibilityId",
@@ -164,6 +200,6 @@ export const createEligibilityRouter = (
   return router;
 };
 
-// 4. Default export
+// 10. Default export
 
 export default createEligibilityRouter;

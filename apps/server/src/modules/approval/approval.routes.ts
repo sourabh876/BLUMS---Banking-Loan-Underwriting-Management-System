@@ -3,38 +3,111 @@
  * Part B: Decision & Analytics
  */
 
-import {
-  Router,
-  type RequestHandler,
-} from "express";
+import mongoose from "mongoose";
+import { Router, type RequestHandler } from "express";
+
+import { authorizeRoles } from "../auth/role.middleware.js";
+import { LoanApplication } from "../loan-applications/loan-application.model.js";
 
 import {
   createApprovalController,
   type ApprovalControllerDependencies,
 } from "./approval.controller.js";
 
+import {
+  approvalService,
+  ApprovalServiceError,
+} from "./approval.service.js";
+
 // 1. Security and service dependencies
 
 export interface ApprovalRouteDependencies
   extends ApprovalControllerDependencies {
   authenticate: RequestHandler;
-
   authorizeWrite: RequestHandler;
-
   authorizeRead: RequestHandler;
-
   authorizeReview: RequestHandler;
-
   authorizeDecision: RequestHandler;
-
   authorizeApplicationAccess: RequestHandler;
-
   authorizeApprovalAccess: RequestHandler;
-
   authorizeListAccess: RequestHandler;
 }
 
-// 2. Create protected approval router
+// 2. Approval record access middleware
+
+const authorizeApprovalRoles = authorizeRoles(
+  "ADMIN",
+  "SUPER_ADMIN",
+);
+
+export const authorizeApprovalAccess: RequestHandler = (
+  req,
+  res,
+  next,
+) => {
+  return authorizeApprovalRoles(
+    req,
+    res,
+    async (error?: unknown) => {
+      if (error) {
+        next(error);
+        return;
+      }
+
+      try {
+        const { id } = req.params;
+
+        // Validate approval record ID
+        if (
+          typeof id !== "string" ||
+          !mongoose.isObjectIdOrHexString(id)
+        ) {
+          res.status(400).json({
+            success: false,
+            message: "Invalid approval ID.",
+          });
+          return;
+        }
+
+        // Retrieve approval record
+        const approval =
+          await approvalService.getApprovalById(id);
+
+        // Verify associated loan application
+        const application = await LoanApplication
+          .findById(approval.applicationId)
+          .select("status")
+          .lean();
+
+        if (
+          !application ||
+          application.status === "DRAFT"
+        ) {
+          res.status(403).json({
+            success: false,
+            message: "Application access denied.",
+          });
+          return;
+        }
+
+        next();
+      } catch (error) {
+        if (error instanceof ApprovalServiceError) {
+          res.status(error.statusCode).json({
+            success: false,
+            message: error.message,
+            code: error.code,
+          });
+          return;
+        }
+
+        next(error);
+      }
+    },
+  );
+};
+
+// 3. Create protected approval router
 
 export const createApprovalRouter = (
   dependencies: ApprovalRouteDependencies,
@@ -56,8 +129,7 @@ export const createApprovalRouter = (
     authorizeListAccess,
   } = dependencies;
 
-  // 3. Fail closed if security is unavailable
-
+  // Verify required security middleware
   const requiredMiddleware = {
     authenticate,
     authorizeWrite,
@@ -79,8 +151,7 @@ export const createApprovalRouter = (
     }
   }
 
-  // 4. Verify service dependencies
-
+  // Verify required service dependencies
   if (
     typeof dependencies.getApplicationById !== "function" ||
     typeof dependencies.getAuthenticatedUserId !== "function"
@@ -90,19 +161,15 @@ export const createApprovalRouter = (
     );
   }
 
-  // 5. Initialize controller
+  // Initialize controller
+  const controller = createApprovalController(dependencies);
 
-  const controller =
-    createApprovalController(dependencies);
-
-  // 6. Require authentication for all routes
+  // 4. Require authentication for all approval routes
 
   router.use(authenticate);
 
-  /**
-   * POST /api/v1/approval
-   * Initiate loan approval.
-   */
+  // 5. Initiate loan approval
+  // POST /api/v1/approval
 
   router.post(
     "/",
@@ -111,10 +178,8 @@ export const createApprovalRouter = (
     controller.createApproval,
   );
 
-  /**
-   * GET /api/v1/approval
-   * Retrieve paginated approval records.
-   */
+  // 6. Retrieve all approval records
+  // GET /api/v1/approval
 
   router.get(
     "/",
@@ -123,10 +188,8 @@ export const createApprovalRouter = (
     controller.getAllApprovals,
   );
 
-  /**
-   * GET /api/v1/approval/application/:applicationId
-   * Retrieve approval by application ID.
-   */
+  // 7. Retrieve approval by application ID
+  // GET /api/v1/approval/application/:applicationId
 
   router.get(
     "/application/:applicationId",
@@ -135,10 +198,8 @@ export const createApprovalRouter = (
     controller.getApprovalByApplicationId,
   );
 
-  /**
-   * GET /api/v1/approval/:id
-   * Retrieve individual approval record.
-   */
+  // 8. Retrieve individual approval record
+  // GET /api/v1/approval/:id
 
   router.get(
     "/:id",
@@ -147,10 +208,8 @@ export const createApprovalRouter = (
     controller.getApprovalById,
   );
 
-  /**
-   * PATCH /api/v1/approval/:id/review
-   * Start or resume approval review.
-   */
+  // 9. Start or resume approval review
+  // PATCH /api/v1/approval/:id/review
 
   router.patch(
     "/:id/review",
@@ -159,10 +218,8 @@ export const createApprovalRouter = (
     controller.startReview,
   );
 
-  /**
-   * PATCH /api/v1/approval/:id/decision
-   * Approve, reject or hold a loan application.
-   */
+  // 10. Approve, reject or hold loan application
+  // PATCH /api/v1/approval/:id/decision
 
   router.patch(
     "/:id/decision",
@@ -174,6 +231,6 @@ export const createApprovalRouter = (
   return router;
 };
 
-// 7. Default export
+// 11. Default export
 
 export default createApprovalRouter;
