@@ -3,11 +3,14 @@ import { Queue } from "bullmq";
 import { createRedisConnection } from "../../config/redis.js";
 
 // Data required to send an email notification.
+
 export interface NotificationEmailJob {
   email: string;
   title: string;
   message: string;
+  outboxEventId: string;
 }
+
 
 // Dedicated Redis connection for the notification queue.
 const redisConnection = createRedisConnection();

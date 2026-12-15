@@ -11,6 +11,107 @@ const transporter = nodemailer.createTransport({
   },
 });
 
+export type EmailDeliveryOutcome =
+  | "RETRYABLE"
+  | "REJECTED"
+  | "UNCERTAIN";
+
+export class EmailDeliveryError extends Error {
+  constructor(
+    message: string,
+    public readonly outcome: EmailDeliveryOutcome,
+    public readonly originalError?: unknown
+  ) {
+    super(message);
+    this.name = "EmailDeliveryError";
+  }
+}
+
+const classifyEmailError = (error: unknown): EmailDeliveryError => {
+  if (error instanceof Error && "responseCode" in error) {
+    const responseCode = Number(
+      (error as Error & { responseCode?: number }).responseCode
+    );
+
+    if (responseCode >= 400 && responseCode < 500) {
+      return new EmailDeliveryError(
+        `SMTP temporarily rejected the email: ${error.message}`,
+        "RETRYABLE",
+        error
+      );
+    }
+
+    if (responseCode >= 500 && responseCode < 600) {
+      return new EmailDeliveryError(
+        `SMTP permanently rejected the email: ${error.message}`,
+        "REJECTED",
+        error
+      );
+    }
+  }
+
+  return new EmailDeliveryError(
+    error instanceof Error
+      ? error.message
+      : "Unknown email delivery outcome.",
+    "UNCERTAIN",
+    error
+  );
+};
+
+
+interface SmtpRecipientResponse {
+  accepted: Array<string | { address: string }>;
+  rejected: Array<string | { address: string }>;
+  rejectedErrors?: unknown[];
+}
+
+export const validateEmailRecipient = (
+  info: SmtpRecipientResponse,
+  email: string
+): void => {
+  const normalizeAddress = (
+    recipient: string | { address: string }
+  ): string => {
+    return (
+      typeof recipient === "string"
+        ? recipient
+        : recipient.address
+    ).trim().toLowerCase();
+  };
+
+  const targetEmail = email.trim().toLowerCase();
+
+  const recipientWasRejected = info.rejected.some(
+    (recipient) => normalizeAddress(recipient) === targetEmail
+  );
+
+  if (recipientWasRejected) {
+    const rejectionError = info.rejectedErrors?.[0];
+
+    if (rejectionError) {
+      throw classifyEmailError(rejectionError);
+    }
+
+    throw new EmailDeliveryError(
+      "SMTP rejected the recipient without a clear response code.",
+      "UNCERTAIN"
+    );
+  }
+
+  const recipientWasAccepted = info.accepted.some(
+    (recipient) => normalizeAddress(recipient) === targetEmail
+  );
+
+  if (!recipientWasAccepted) {
+    throw new EmailDeliveryError(
+      "SMTP did not confirm acceptance of the intended recipient.",
+      "UNCERTAIN"
+    );
+  }
+};
+
+
 export const sendVerificationEmail = async (
   email: string,
   otp: string
@@ -95,29 +196,45 @@ interface DocumentNotificationEmailInput {
   message: string;
 }
 
+
+
 export const sendDocumentNotificationEmail = async (
   input: DocumentNotificationEmailInput
 ): Promise<void> => {
   const safeTitle = escapeHtml(input.title);
   const safeMessage = escapeHtml(input.message);
 
-  await transporter.sendMail({
-    from: env.EMAIL_FROM,
-    to: input.email,
-    subject: input.title,
-    text: input.message,
-    html: `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px;">
-        <h2>BLUMS - Loan Application Update</h2>
-        <h3>${safeTitle}</h3>
-        <p>${safeMessage}</p>
-        <p>Please log in to your BLUMS account to view the details.</p>
-        <hr />
-        <p style="font-size: 12px; color: #777;">
-          This is an automated notification from BLUMS.
-          Please do not reply to this email.
-        </p>
-      </div>
-    `,
-  });
+  try {
+    const info = await transporter.sendMail({
+      from: env.EMAIL_FROM,
+      to: input.email,
+      subject: input.title,
+      text: input.message,
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px;">
+          <h2>BLUMS - Loan Application Update</h2>
+          <h3>${safeTitle}</h3>
+          <p>${safeMessage}</p>
+          <p>Please log in to your BLUMS account to view the details.</p>
+          <hr />
+          <p style="font-size: 12px; color: #777;">
+            This is an automated notification from BLUMS.
+            Please do not reply to this email.
+          </p>
+        </div>
+      `,
+    });
+     
+
+    validateEmailRecipient(info, input.email);
+ 
+  } catch (error) {
+    if (error instanceof EmailDeliveryError) {
+      throw error;
+    }
+
+    throw classifyEmailError(error);
+  }
 };
+
+

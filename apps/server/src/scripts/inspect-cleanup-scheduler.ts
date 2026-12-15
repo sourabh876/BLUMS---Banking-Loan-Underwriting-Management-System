@@ -6,7 +6,7 @@ const inspectScheduler = async (): Promise<void> => {
 
     console.log("Registered cleanup schedulers:", schedulers.length);
 
-    for (const scheduler of schedulers) {
+    for (const scheduler of schedulers){
       console.log(scheduler);
     }
   } catch (error) {

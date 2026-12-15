@@ -9,6 +9,18 @@ import { notificationWorker } from "./modules/notifications/notification.worker.
 
 import { notificationCleanupQueue } from "./modules/notifications/notification-cleanup.queue.js";
 import { notificationCleanupWorker } from "./modules/notifications/notification-cleanup.worker.js";
+import { outboxDispatchQueue } from "./modules/notifications/outbox/outbox-dispatch.queue.js";
+
+import {
+  notificationEmailRecoveryQueue,
+  scheduleEmailRecovery,
+} from "./modules/notifications/notification-email-recovery.queue.js";
+
+import {
+  notificationEmailRecoveryWorker,
+} from "./modules/notifications/notification-email-recovery.worker.js";
+
+import { outboxDispatchWorker } from "./modules/notifications/outbox/outbox-dispatch.worker.js";
 
 const startServer = async (): Promise<void> => {
   // Connect to MongoDB first.
@@ -33,6 +45,35 @@ const startServer = async (): Promise<void> => {
   );
 
   console.log("Daily notification cleanup scheduled.");
+
+
+  await outboxDispatchQueue.waitUntilReady();
+  await outboxDispatchWorker.waitUntilReady();
+
+  await outboxDispatchQueue.upsertJobScheduler(
+    "notification-outbox-dispatch-scheduler",
+    {
+      every: 10 * 1000,
+    },
+    {
+      name: "dispatch-pending-outbox-events",
+      data: {},
+    }
+  );
+
+  console.log("Notification outbox dispatcher scheduled.");
+
+  // Wait for email recovery queue and worker.
+  await Promise.all([
+    notificationEmailRecoveryQueue.waitUntilReady(),
+    notificationEmailRecoveryWorker.waitUntilReady(),
+  ]);
+
+  console.log("Email recovery queue and worker connected.");
+
+  // Register recurring email recovery scheduler.
+  await scheduleEmailRecovery();
+
 
   // Wait until Redis queue and worker are ready.
   await Promise.all([
@@ -67,8 +108,15 @@ const startServer = async (): Promise<void> => {
         await Promise.all([
           notificationWorker.close(),
           notificationQueue.close(),
+
           notificationCleanupWorker.close(),
           notificationCleanupQueue.close(),
+
+          outboxDispatchWorker.close(),
+          outboxDispatchQueue.close(),
+
+          notificationEmailRecoveryWorker.close(),
+          notificationEmailRecoveryQueue.close(),
         ]);
 
         console.log("Notification worker and queue closed.");
@@ -81,7 +129,9 @@ const startServer = async (): Promise<void> => {
         process.exit(error ? 1 : 0);
       } catch (shutdownError) {
         console.error("Error during shutdown:", shutdownError);
-        process.exit(1);
+        notificationEmailRecoveryWorker.close(),
+          notificationEmailRecoveryQueue.close(),
+          process.exit(1);
       }
     });
   };

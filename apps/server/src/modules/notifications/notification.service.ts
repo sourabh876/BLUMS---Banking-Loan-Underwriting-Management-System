@@ -7,7 +7,7 @@ import type {
 } from "@blums/shared";
 
 import { User } from "../users/user.model.js";
-import { notificationQueue } from "./notification.queue.js";
+import { createOutboxEvent } from "./outbox/outbox.service.js";
 
 import { Notification } from "./notification.model.js";
 
@@ -104,7 +104,7 @@ export const markNotificationAsRead = async (
       },
     },
     {
-      new: true,
+      returnDocument: "after",
       runValidators: true,
     }
   );
@@ -131,6 +131,7 @@ export const markNotificationAsRead = async (
 };
 
 
+
 interface NotifyDocumentEventInput {
   recipientId: string;
   title: string;
@@ -142,94 +143,112 @@ interface NotifyDocumentEventInput {
 export const notifyDocumentEvent = async (
   input: NotifyDocumentEventInput
 ): Promise<void> => {
-  // Create the in-app notification in MongoDB.
-  const inAppNotificationTask = createNotification({
-    recipientId: input.recipientId,
-    title: input.title,
-    message: input.message,
-    type: input.type,
-    targetType: "DOCUMENT",
-    targetId: input.targetId,
-  });
+  // Retrieve recipient email before starting the transaction.
+  const recipient = await User.findById(input.recipientId)
+    .select("email")
+    .lean();
 
-  // Retrieve the recipient's email address.
-  const emailNotificationTask = (async () => {
-    const recipient = await User.findById(input.recipientId)
-      .select("email")
-      .lean();
+  if (!recipient?.email) {
+    throw new Error("Notification recipient email not found.");
+  }
 
-    if (!recipient?.email) {
-      throw new Error("Notification recipient email not found.");
-    }
+  const session = await mongoose.startSession();
 
-    // Add an email job to the BullMQ queue.
-    await notificationQueue.add("send-document-notification", {
-      email: recipient.email,
-      title: input.title,
-      message: input.message,
+  try {
+    await session.withTransaction(async () => {
+      // 1. Create the in-app notification.
+      const [notification] = await Notification.create(
+        [
+          {
+            recipientId: new mongoose.Types.ObjectId(
+              input.recipientId
+            ),
+            title: input.title,
+            message: input.message,
+            type: input.type,
+            targetType: "DOCUMENT",
+            targetId: new mongoose.Types.ObjectId(
+              input.targetId
+            ),
+          },
+        ],
+        { session }
+      );
+
+      if (!notification) {
+        throw new Error("Failed to create in-app notification.");
+      }
+
+      // 2. Create the email event in the Outbox.
+      await createOutboxEvent(
+        {
+          eventType: "DOCUMENT_NOTIFICATION_EMAIL",
+
+          eventKey: [
+            input.type,
+            input.targetId,
+            input.recipientId,
+          ].join(":"),
+
+          aggregateId: input.targetId,
+
+          payload: {
+            email: recipient.email,
+            title: input.title,
+            message: input.message,
+          },
+        },
+        session
+      );
     });
 
     console.log(
-      `Document notification email queued for ${recipient.email}`
+      `Notification and outbox event created for ${recipient.email}`
     );
-  })();
-
-  // Handle both operations independently.
-  const results = await Promise.allSettled([
-    inAppNotificationTask,
-    emailNotificationTask,
-  ]);
-
-  results.forEach((result, index) => {
-    if (result.status === "rejected") {
-      console.error(
-        index === 0
-          ? "Failed to create in-app notification:"
-          : "Failed to queue document notification email:",
-        result.reason
-      );
-    }
-  });
+  } finally {
+    await session.endSession();
+  }
 };
 
 
-export const markAllNotificationsAsRead = async (
-    recipientId: string
-) => {
-    const result = await Notification.updateMany(
-        {
-            recipientId,
-            isRead: false,
-        },
-        {
-            $set: {
-                isRead: true,
-                readAt: new Date(),
-            },
-        }
-    );
 
-    return {
-        modifiedCount: result.modifiedCount,
-    };
+export const markAllNotificationsAsRead = async (
+  recipientId: string
+) => {
+  const result = await Notification.updateMany(
+    {
+      recipientId,
+      isRead: false,
+    },
+    {
+      $set: {
+        isRead: true,
+        readAt: new Date(),
+      },
+    }
+  );
+
+  return {
+    modifiedCount: result.modifiedCount,
+  };
 };
 
 const NOTIFICATION_RETENTION_DAYS = 90;
 
 export const cleanupOldNotifications = async () => {
-    const retentionDate = new Date();
+  const retentionDate = new Date();
 
-    retentionDate.setDate(
-        retentionDate.getDate() - NOTIFICATION_RETENTION_DAYS
-    );
+  retentionDate.setDate(
+    retentionDate.getDate() - NOTIFICATION_RETENTION_DAYS
+  );
 
-    const result = await Notification.deleteMany({
-        isRead: true,
-        createdAt: { $lt: retentionDate },
-    });
+  const result = await Notification.deleteMany({
+    isRead: true,
+    createdAt: { $lt: retentionDate },
+  });
 
-    return {
-        deletedCount: result.deletedCount,
-        retentionDays: NOTIFICATION_RETENTION_DAYS,
-    };
+  return {
+    deletedCount: result.deletedCount,
+    retentionDays: NOTIFICATION_RETENTION_DAYS,
+  };
 };

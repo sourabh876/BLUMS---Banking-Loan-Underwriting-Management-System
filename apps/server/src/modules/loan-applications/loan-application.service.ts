@@ -95,8 +95,8 @@ const generateApplicationNumber = async (
         { _id: String(year) },
         { $inc: { sequence: 1 } },
         {
-            new: true,
             upsert: true,
+            returnDocument: "after",
             session,
             setDefaultsOnInsert: true,
         }
