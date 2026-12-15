@@ -1,7 +1,13 @@
-import dotenv from 'dotenv';
-import { z } from 'zod';
+import dotenv from "dotenv";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
 
-dotenv.config()
+const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
+
+dotenv.config({
+  path: path.resolve(currentDirectory, "../../.env"),
+});
 
 const envSchema = z.object({
     NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
@@ -18,6 +24,10 @@ const envSchema = z.object({
     SMTP_PASS: z.string().min(1),
     EMAIL_FROM: z.string().min(1),
     OTP_SECRET: z.string().min(32),
+    REDIS_HOST: z.string().default("127.0.0.1"),
+    REDIS_PORT: z.coerce.number().int().positive().default(6379),
+    REDIS_PASSWORD: z.string().optional(),
+    TEST_NOTIFICATION_EMAIL:z.string(),
 })
 
 

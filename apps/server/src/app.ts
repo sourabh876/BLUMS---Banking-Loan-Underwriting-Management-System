@@ -13,6 +13,8 @@ import authRoutes from "./modules/auth/auth.routes.js";
 import adminRoutes from "./modules/admin/admin.routes.js";
 import loanProductRoutes from "./modules/loan-products/loan-product.routes.js";
 import loanApplicationRoutes from "./modules/loan-applications/loan-application.routes.js";
+import documentRoutes from "./modules/documents/document.routes.js";
+import notificationRoutes from "./modules/notifications/notification.routes.js";
 
 // Authentication and authorization
 import { authenticate } from "./modules/auth/auth.middleware.js";
@@ -55,6 +57,8 @@ app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1", loanProductRoutes);
 app.use("/api/v1", loanApplicationRoutes);
+app.use("/api/v1", documentRoutes);
+app.use("/api/v1/notifications", notificationRoutes);
 
 // 6. Part B authorization
 const authorizePartBStaff = authorizeRoles(
