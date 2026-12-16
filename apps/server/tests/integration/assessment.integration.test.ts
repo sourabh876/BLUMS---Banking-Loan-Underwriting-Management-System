@@ -22,15 +22,11 @@ import type {
   FinancialAssessmentMetrics,
 } from "@blums/shared";
 
-import { createApiRouter } from "../../src/routes/index.js";
+import assessmentRoutes from "../../src/modules/assessment/assessment.routes.js";
 
 import {
   FinancialAssessmentModel,
 } from "../../src/modules/assessment/assessment.model.js";
-
-import type {
-  AssessmentRouteDependencies,
-} from "../../src/modules/assessment/assessment.routes.js";
 
 import {
   TEST_APPLICATION_ID,
@@ -313,14 +309,7 @@ const createTestApp = () => {
 
   app.use(express.json({ limit: "1mb" }));
 
-  app.use(
-    "/api/v1",
-    createApiRouter({
-      assessment: securityDependencies,
-    }),
-  );
-
-  app.use("/fallback-api/v1", createApiRouter());
+  app.use("/api/v1/assessment", assessmentRoutes);
 
   const errorHandler: ErrorRequestHandler = (
     error,

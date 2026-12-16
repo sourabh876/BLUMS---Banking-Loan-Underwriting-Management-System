@@ -1,8 +1,4 @@
-import type {
-  Request,
-  Response,
-  NextFunction,
-} from "express";
+import type { Request, Response, NextFunction } from "express";
 
 import {
   approvalInputSchema,
@@ -16,207 +12,114 @@ import {
 import {
   approvalService,
   ApprovalServiceError,
-  type ApprovalDependencies,
 } from "./approval.service.js";
 
-// 1. Controller dependencies
-
-export interface ApprovalControllerDependencies
-  extends ApprovalDependencies {
-  getAuthenticatedUserId: (
-    req: Request,
-  ) => string | undefined;
-}
-
-// 2. Async request handler
-
-type AsyncHandler = (
-  req: Request,
-  res: Response,
-) => Promise<void>;
+type AsyncHandler = (req: Request, res: Response) => Promise<void>;
 
 const asyncHandler = (handler: AsyncHandler) => {
-  return (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): void => {
+  return (req: Request, res: Response, next: NextFunction): void => {
     void handler(req, res).catch(next);
   };
 };
 
-// 3. Create approval controller
+const getUserId = (req: Request): string => {
+  const userId = req.authUser?.id;
 
-export const createApprovalController = (
-  dependencies: ApprovalControllerDependencies,
-) => {
-  // Retrieve authenticated user
+  if (!userId) {
+    throw new ApprovalServiceError(
+      "UNAUTHENTICATED",
+      "Authentication required",
+      401
+    );
+  }
 
-  const getUserId = (req: Request): string => {
-    const userId =
-      dependencies.getAuthenticatedUserId(req);
-
-    if (!userId) {
-      throw new ApprovalServiceError(
-        "UNAUTHENTICATED",
-        "Authentication required",
-        401,
-      );
-    }
-
-    return userId;
-  };
-
-  // 4. Initiate approval
-
-  const createApproval = asyncHandler(
-    async (req, res) => {
-      const userId = getUserId(req);
-
-      const input = approvalInputSchema.parse(
-        req.body,
-      );
-
-      const data =
-        await approvalService.createApproval(
-          input,
-          userId,
-          dependencies,
-        );
-
-      res.status(201).json({
-        success: true,
-        message: "Approval initiated successfully",
-        data,
-      });
-    },
-  );
-
-  // 5. Start or resume review
-
-  const startReview = asyncHandler(
-    async (req, res) => {
-      const userId = getUserId(req);
-
-      const { id } =
-        approvalIdParamsSchema.parse(req.params);
-
-      const { remarks } =
-        approvalReviewSchema.parse(req.body ?? {});
-
-      const data =
-        await approvalService.startApprovalReview(
-          id,
-          userId,
-          dependencies,
-          remarks,
-        );
-
-      res.status(200).json({
-        success: true,
-        message: "Approval review started successfully",
-        data,
-      });
-    },
-  );
-
-  // 6. Update approval decision
-
-  const updateDecision = asyncHandler(
-    async (req, res) => {
-      const userId = getUserId(req);
-
-      const { id } =
-        approvalIdParamsSchema.parse(req.params);
-
-      const input =
-        approvalDecisionSchema.parse(req.body);
-
-      const data =
-        await approvalService.updateApprovalDecision(
-          id,
-          input,
-          userId,
-          dependencies,
-        );
-
-      res.status(200).json({
-        success: true,
-        message: "Approval decision updated successfully",
-        data,
-      });
-    },
-  );
-
-  // 7. Retrieve approval by ID
-
-  const getApprovalById = asyncHandler(
-    async (req, res) => {
-      getUserId(req);
-
-      const { id } =
-        approvalIdParamsSchema.parse(req.params);
-
-      const data =
-        await approvalService.getApprovalById(id);
-
-      res.status(200).json({
-        success: true,
-        data,
-      });
-    },
-  );
-
-  // 8. Retrieve approval by application ID
-
-  const getApprovalByApplicationId = asyncHandler(
-    async (req, res) => {
-      getUserId(req);
-
-      const { applicationId } =
-        approvalApplicationParamsSchema.parse(
-          req.params,
-        );
-
-      const data =
-        await approvalService.getApprovalByApplicationId(
-          applicationId,
-        );
-
-      res.status(200).json({
-        success: true,
-        data,
-      });
-    },
-  );
-
-  // 9. Retrieve all approvals
-
-  const getAllApprovals = asyncHandler(
-    async (req, res) => {
-      getUserId(req);
-
-      const query =
-        approvalQuerySchema.parse(req.query);
-
-      const result =
-        await approvalService.getAllApprovals(query);
-
-      res.status(200).json({
-        success: true,
-        ...result,
-      });
-    },
-  );
-
-  // 10. Export controller handlers
-
-  return {
-    createApproval,
-    startReview,
-    updateDecision,
-    getApprovalById,
-    getApprovalByApplicationId,
-    getAllApprovals,
-  };
+  return userId;
 };
+
+// POST /api/v1/approval
+export const createApproval = asyncHandler(async (req, res) => {
+  const userId = getUserId(req);
+  const input = approvalInputSchema.parse(req.body);
+  const data = await approvalService.createApproval(input, userId);
+
+  res.status(201).json({
+    success: true,
+    message: "Approval initiated successfully",
+    data,
+  });
+});
+
+// PATCH /api/v1/approval/:id/review
+export const startReview = asyncHandler(async (req, res) => {
+  const userId = getUserId(req);
+  const { id } = approvalIdParamsSchema.parse(req.params);
+  const { remarks } = approvalReviewSchema.parse(req.body ?? {});
+
+  const data = await approvalService.startApprovalReview(
+    id,
+    userId,
+    undefined,
+    remarks
+  );
+
+  res.status(200).json({
+    success: true,
+    message: "Approval review started successfully",
+    data,
+  });
+});
+
+// PATCH /api/v1/approval/:id/decision
+export const updateDecision = asyncHandler(async (req, res) => {
+  const userId = getUserId(req);
+  const { id } = approvalIdParamsSchema.parse(req.params);
+  const input = approvalDecisionSchema.parse(req.body);
+
+  const data = await approvalService.updateApprovalDecision(
+    id,
+    input,
+    userId
+  );
+
+  res.status(200).json({
+    success: true,
+    message: "Approval decision updated successfully",
+    data,
+  });
+});
+
+// GET /api/v1/approval/:id
+export const getApprovalById = asyncHandler(async (req, res) => {
+  getUserId(req);
+  const { id } = approvalIdParamsSchema.parse(req.params);
+  const data = await approvalService.getApprovalById(id);
+
+  res.status(200).json({
+    success: true,
+    data,
+  });
+});
+
+// GET /api/v1/approval/application/:applicationId
+export const getApprovalByApplicationId = asyncHandler(async (req, res) => {
+  getUserId(req);
+  const { applicationId } = approvalApplicationParamsSchema.parse(req.params);
+  const data = await approvalService.getApprovalByApplicationId(applicationId);
+
+  res.status(200).json({
+    success: true,
+    data,
+  });
+});
+
+// GET /api/v1/approval
+export const getAllApprovals = asyncHandler(async (req, res) => {
+  getUserId(req);
+  const query = approvalQuerySchema.parse(req.query);
+  const result = await approvalService.getAllApprovals(query);
+
+  res.status(200).json({
+    success: true,
+    ...result,
+  });
+});

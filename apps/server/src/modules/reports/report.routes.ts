@@ -1,127 +1,35 @@
-/**
- * BLUMS - Loan Reports Routes
- * Part B: Decision & Analytics
- */
+import { Router } from "express";
 
-import { Router, type RequestHandler } from "express";
-
+import { authenticate } from "../auth/auth.middleware.js";
 import { authorizeRoles } from "../auth/role.middleware.js";
-
 import {
-  createReportController,
-  type ReportControllerDependencies,
+  generate,
+  getAll,
+  getByApplicationId,
+  download,
+  getById,
 } from "./report.controller.js";
 
-// 1. Security and service dependencies
+const router = Router();
 
-export interface ReportRouteDependencies
-  extends ReportControllerDependencies {
-  authenticate: RequestHandler;
-  authorizeReportAccess: RequestHandler;
-}
+const canManageReports = authorizeRoles("ADMIN", "SUPER_ADMIN");
 
-// 2. Report access middleware
+// All report routes require authentication and admin role.
+router.use(authenticate, canManageReports);
 
-export const authorizeReportAccess: RequestHandler =
-  authorizeRoles("ADMIN", "SUPER_ADMIN");
+// Generate report.
+router.post("/", generate);
 
-// 3. Create protected report router
+// Retrieve all reports.
+router.get("/", getAll);
 
-export const createReportRouter = (
-  dependencies: ReportRouteDependencies,
-): Router => {
-  const router = Router();
+// Retrieve reports by application ID.
+router.get("/application/:applicationId", getByApplicationId);
 
-  if (!dependencies) {
-    throw new Error("Missing report dependencies");
-  }
+// Download report.
+router.get("/:reportId/export", download);
 
-  const {
-    authenticate,
-    authorizeReportAccess,
-  } = dependencies;
+// Retrieve report by ID.
+router.get("/:reportId", getById);
 
-  // Verify required security middleware
-
-  const requiredMiddleware = {
-    authenticate,
-    authorizeReportAccess,
-  };
-
-  for (const [name, middleware] of Object.entries(
-    requiredMiddleware,
-  )) {
-    if (typeof middleware !== "function") {
-      throw new Error(
-        `Missing report middleware: ${name}`,
-      );
-    }
-  }
-
-  // Verify required service providers
-
-  if (
-    typeof dependencies.getAuthenticatedUserId !== "function" ||
-    typeof dependencies.getApplicationById !== "function" ||
-    typeof dependencies.getLoanSummary !== "function"
-  ) {
-    throw new Error(
-      "Missing report service dependencies",
-    );
-  }
-
-  // Initialize controller
-
-  const controller = createReportController(dependencies);
-
-  // 4. Protect all report endpoints
-
-  router.use(authenticate);
-  router.use(authorizeReportAccess);
-
-  // 5. Generate report
-  // POST /api/v1/reports
-
-  router.post(
-    "/",
-    controller.generate,
-  );
-
-  // 6. Retrieve all reports
-  // GET /api/v1/reports
-
-  router.get(
-    "/",
-    controller.getAll,
-  );
-
-  // 7. Retrieve reports by application ID
-  // GET /api/v1/reports/application/:applicationId
-
-  router.get(
-    "/application/:applicationId",
-    controller.getByApplicationId,
-  );
-
-  // 8. Download report
-  // GET /api/v1/reports/:reportId/export
-
-  router.get(
-    "/:reportId/export",
-    controller.download,
-  );
-
-  // 9. Retrieve report by ID
-  // GET /api/v1/reports/:reportId
-
-router.get(
-  "/:reportId",
-  controller.getById,
-);
-
-  return router;
-};
-
-// 10. Default export
-
-export default createReportRouter;
+export default router;

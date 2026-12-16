@@ -17,7 +17,10 @@ import {
 
 const router = Router();
 
-router.use(authenticate);
+router.use(
+  ["/loan-applications", "/documents", "/admin/documents"],
+  authenticate
+);
 
 // Customer uploads their own application documents.
 router.post(

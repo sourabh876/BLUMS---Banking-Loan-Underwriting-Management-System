@@ -56,6 +56,19 @@ export interface ReportDependencies {
   ) => Promise<LoanSummary>;
 }
 
+const defaultReportDependencies: ReportDependencies = {
+  getApplicationById: async (applicationId) =>
+    LoanApplication.findOne({
+      _id: applicationId,
+      status: { $ne: "DRAFT" },
+    })
+      .select(
+        "_id applicationNumber requestedAmount loanTenureMonths status productSnapshot createdAt updatedAt",
+      )
+      .lean(),
+  getLoanSummary: (filters) => getLoanSummary(filters),
+};
+
 // 3. Validate MongoDB ObjectId
 const validateObjectId = (id: string): void => {
   if (!/^[a-fA-F0-9]{24}$/.test(id)) {
@@ -162,7 +175,7 @@ const generateReportData = async (
 export const generateReport = async (
   input: unknown,
   generatedBy: string,
-  dependencies: ReportDependencies,
+  dependencies: ReportDependencies = defaultReportDependencies,
 ) => {
   const parsed = reportInputSchema.parse(input);
 

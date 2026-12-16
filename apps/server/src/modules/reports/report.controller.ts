@@ -1,8 +1,4 @@
-import type {
-  Request,
-  Response,
-  NextFunction,
-} from "express";
+import type { Request, Response, NextFunction } from "express";
 
 import {
   generateReport,
@@ -10,7 +6,6 @@ import {
   getReportsByApplicationId,
   getAllReports,
   ReportServiceError,
-  type ReportDependencies,
 } from "./report.service.js";
 
 import { exportReport } from "./report.export.js";
@@ -23,161 +18,120 @@ import {
   validateReportExportQuery,
 } from "./report.validation.js";
 
-// 1. Controller dependencies
-export interface ReportControllerDependencies
-  extends ReportDependencies {
-  getAuthenticatedUserId: (
-    req: Request,
-  ) => string | undefined;
-}
+// Generate report
+export const generate = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const userId = req.authUser?.id;
 
-// 2. Create report controller
-export const createReportController = (
-  dependencies: ReportControllerDependencies,
-) => {
-  // Generate report
-  const generate = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const userId =
-        dependencies.getAuthenticatedUserId(req);
-
-      if (!userId) {
-        throw new ReportServiceError(
-          "UNAUTHORIZED",
-          "Authentication required",
-          401,
-        );
-      }
-
-      const input = validateReportInput(req.body);
-
-      const report = await generateReport(
-        input,
-        userId,
-        dependencies,
+    if (!userId) {
+      throw new ReportServiceError(
+        "UNAUTHORIZED",
+        "Authentication required",
+        401
       );
-
-      res.status(201).json({
-        success: true,
-        message: "Report generated successfully",
-        data: report,
-      });
-    } catch (error) {
-      next(error);
     }
-  };
 
-  // Get report by ID
-  const getById = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const { reportId } = validateReportId(req.params);
+    const input = validateReportInput(req.body);
+    const report = await generateReport(input, userId);
 
-      const report = await getReportById(reportId);
+    res.status(201).json({
+      success: true,
+      message: "Report generated successfully",
+      data: report,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 
-      res.status(200).json({
-        success: true,
-        data: report,
-      });
-    } catch (error) {
-      next(error);
-    }
-  };
+// Get report by ID
+export const getById = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { reportId } = validateReportId(req.params);
+    const report = await getReportById(reportId);
 
-  // Get reports by application ID
-  const getByApplicationId = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const { applicationId } =
-        validateReportApplicationId(req.params);
+    res.status(200).json({
+      success: true,
+      data: report,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 
-      const reports =
-        await getReportsByApplicationId(applicationId);
+// Get reports by application ID
+export const getByApplicationId = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { applicationId } = validateReportApplicationId(req.params);
+    const reports = await getReportsByApplicationId(applicationId);
 
-      res.status(200).json({
-        success: true,
-        data: reports,
-      });
-    } catch (error) {
-      next(error);
-    }
-  };
+    res.status(200).json({
+      success: true,
+      data: reports,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 
-  // Get all reports
-  const getAll = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const query = validateReportQuery(req.query);
+// Get all reports
+export const getAll = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const query = validateReportQuery(req.query);
+    const result = await getAllReports(query);
 
-      const result = await getAllReports(query);
+    res.status(200).json({
+      success: true,
+      data: result.reports,
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 
-      res.status(200).json({
-        success: true,
-        data: result.reports,
-        pagination: result.pagination,
-      });
-    } catch (error) {
-      next(error);
-    }
-  };
+// Download report
+export const download = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { reportId } = validateReportId(req.params);
+    const { format } = validateReportExportQuery(req.query);
+    const report = await exportReport(reportId, format);
 
-  // Download report
-  const download = async (
-    req: Request,
-    res: Response,
-    next: NextFunction,
-  ): Promise<void> => {
-    try {
-      const { reportId } = validateReportId(req.params);
+    res.setHeader("Content-Type", report.contentType);
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${report.fileName}"`
+    );
+    res.setHeader("Cache-Control", "no-store");
 
-      const { format } =
-        validateReportExportQuery(req.query);
-
-      const report = await exportReport(
-        reportId,
-        format,
-      );
-
-      res.setHeader(
-        "Content-Type",
-        report.contentType,
-      );
-
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="${report.fileName}"`,
-      );
-
-      res.setHeader("Cache-Control", "no-store");
-
-      res.status(200).send(
+    res
+      .status(200)
+      .send(
         typeof report.content === "string"
           ? report.content
-          : Buffer.from(report.content),
+          : Buffer.from(report.content)
       );
-    } catch (error) {
-      next(error);
-    }
-  };
-
-  return {
-    generate,
-    getById,
-    getByApplicationId,
-    getAll,
-    download,
-  };
+  } catch (error) {
+    next(error);
+  }
 };

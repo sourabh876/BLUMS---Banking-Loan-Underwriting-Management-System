@@ -22,7 +22,6 @@ import {
 import {
   riskService,
   RiskServiceError,
-  type RiskDependencies,
 } from "./risk.service.js";
 
 // 1. Authenticated request contract
@@ -110,45 +109,41 @@ const withAuthenticatedUser = (
   };
 };
 
-// 6. Create risk controller
+// 6. Export risk controller handlers
 
-export const createRiskController = (
-  dependencies: RiskDependencies,
-) => {
-  // POST /risk/calculate
+// POST /risk/calculate
 
-  const calculateRisk = withAuthenticatedUser(
-    async (req, res, userId) => {
-      const validation =
-        calculateRiskSchema.safeParse(req.body);
+export const calculateRisk = withAuthenticatedUser(
+  async (req, res, userId) => {
+    const validation =
+      calculateRiskSchema.safeParse(req.body);
 
-      if (!validation.success) {
-        sendValidationError(
-          res,
-          validation.error,
-        );
+    if (!validation.success) {
+      sendValidationError(
+        res,
+        validation.error,
+      );
 
-        return;
-      }
+      return;
+    }
 
-      const risk =
-        await riskService.createOrUpdateRisk(
-          validation.data,
-          userId,
-          dependencies,
-        );
+    const risk =
+      await riskService.createOrUpdateRisk(
+        validation.data,
+        userId,
+      );
 
-      res.status(200).json({
-        success: true,
-        message: "Risk evaluated successfully",
-        data: risk,
-      });
-    },
-  );
+    res.status(200).json({
+      success: true,
+      message: "Risk evaluated successfully",
+      data: risk,
+    });
+  },
+);
 
-  // GET /risk/:id
+// GET /risk/:id
 
-  const getRiskById = withAuthenticatedUser(
+export const getRiskById = withAuthenticatedUser(
     async (req, res) => {
       const validation =
         getRiskByIdSchema.safeParse(req.params);
@@ -175,9 +170,9 @@ export const createRiskController = (
     },
   );
 
-  // GET /risk/application/:applicationId
+// GET /risk/application/:applicationId
 
-  const getRiskByApplicationId =
+export const getRiskByApplicationId =
     withAuthenticatedUser(
       async (req, res) => {
         const validation =
@@ -208,9 +203,9 @@ export const createRiskController = (
       },
     );
 
-  // GET /risk
+// GET /risk
 
-  const getAllRiskEvaluations =
+export const getAllRiskEvaluations =
     withAuthenticatedUser(
       async (req, res) => {
         const validation =
@@ -242,17 +237,3 @@ export const createRiskController = (
         });
       },
     );
-
-  // 7. Export controller handlers
-
-  return {
-    calculateRisk,
-    getRiskById,
-    getRiskByApplicationId,
-    getAllRiskEvaluations,
-  };
-};
-
-export type RiskController = ReturnType<
-  typeof createRiskController
->;

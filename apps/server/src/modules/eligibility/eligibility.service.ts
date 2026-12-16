@@ -29,6 +29,7 @@ import type {
   LoanEligibilityRequest,
 } from "@blums/shared";
 
+import { LoanApplication } from "../loan-applications/loan-application.model.js";
 import {
   FinancialAssessmentModel,
 } from "../assessment/assessment.model.js";
@@ -102,6 +103,39 @@ export interface EligibilityDependencies {
     applicationId: string,
   ) => Promise<EligibilityApplicationData | null>;
 }
+
+const defaultEligibilityDependencies: EligibilityDependencies = {
+  getApplicationById: async (applicationId) => {
+    const application = await LoanApplication.findOne({
+      _id: applicationId,
+      status: { $ne: "DRAFT" },
+    })
+      .select("_id requestedAmount loanTenureMonths productSnapshot")
+      .lean();
+
+    if (!application?.productSnapshot) {
+      return null;
+    }
+
+    const product = application.productSnapshot;
+
+    return {
+      applicationId: String(application._id),
+      loan: {
+        loanType: product.category,
+        requestedAmount: application.requestedAmount,
+        annualInterestRate: product.maxInterestRate,
+        tenureMonths: application.loanTenureMonths,
+      },
+      policy: {
+        minLoanAmount: product.minAmount,
+        maxLoanAmount: product.maxAmount,
+        minTenureMonths: product.minTenureMonths,
+        maxTenureMonths: product.maxTenureMonths,
+      },
+    };
+  },
+};
 
 // ==================================================
 // 4. Pagination response types
@@ -226,7 +260,7 @@ const createPagination = (
 export const createEligibility = async (
   input: CalculateEligibilityBody,
   calculatedBy: string,
-  dependencies: EligibilityDependencies,
+  dependencies: EligibilityDependencies = defaultEligibilityDependencies,
 ): Promise<Eligibility> => {
   const applicationId = validateObjectId(
     input.applicationId,

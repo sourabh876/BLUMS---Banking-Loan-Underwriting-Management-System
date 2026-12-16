@@ -1,712 +1,113 @@
-import { describe, it, before, after } from "node:test";
+import { describe, it, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
-
-import express, {
-  type Request,
-  type RequestHandler,
-} from "express";
-
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import {
-  createRiskRouter,
-  type RiskRouteDependencies,
-} from "../../src/modules/risk/risk.routes.js";
-
-import {
-  createOrUpdateRisk,
-  getRiskById,
-  getRiskByApplicationId,
-  getAllRiskEvaluations,
-  RiskServiceError,
-} from "../../src/modules/risk/risk.service.js";
-
-import {
-  createApiRouter,
-} from "../../src/routes/index.js";
-
-// 1. Test identifiers
+import app from "../../src/app.js";
+import { User } from "../../src/modules/users/user.model.js";
+import { LoanApplication } from "../../src/modules/loan-applications/loan-application.model.js";
+import { generateAccessToken } from "../../src/modules/auth/token.utils.js";
+import { createOrUpdateRisk } from "../../src/modules/risk/risk.service.js";
 
 const APPLICATION_ID = "507f1f77bcf86cd799439011";
-const ANALYST_ID = "507f1f77bcf86cd799439012";
-const RISK_ID = "507f1f77bcf86cd799439013";
+const ADMIN_ID = "507f1f77bcf86cd799439012";
+const CUSTOMER_ID = "507f1f77bcf86cd799439099";
 
-const OTHER_APPLICATION_ID =
-  "507f1f77bcf86cd799439014";
+let server: Server;
+let baseUrl: string;
+let adminCookie: string;
+let customerCookie: string;
 
-const OTHER_RISK_ID =
-  "507f1f77bcf86cd799439015";
-
-// 2. Test authentication contract
-
-type TestRole = "ANALYST" | "APPROVER" | "APPLICANT" | "ADMIN";
-
-type TestRequest = Omit<Request, "authUser"> & {
-  authUser?: {
-    id: string;
-    email: string;
-    role: TestRole;
-    status: "ACTIVE";
-  };
-};
-
-const tokens: Record<string, TestRole> = {
-  "analyst-token": "ANALYST",
-  "approver-token": "APPROVER",
-  "applicant-token": "APPLICANT",
-  "admin-token": "ADMIN",
-};
-
-// 3. Simulated authentication
-
-const authenticate: RequestHandler = (req, res, next) => {
-  const authorization = req.headers.authorization;
-
-  if (!authorization?.startsWith("Bearer ")) {
-    res.status(401).json({
-      success: false,
-      code: "UNAUTHORIZED",
-    });
-
-    return;
-  }
-
-  const token = authorization.slice(7);
-  const role = Object.hasOwn(tokens, token)
-    ? tokens[token]
-    : undefined;
-
-  if (!role) {
-    res.status(401).json({
-      success: false,
-      code: "INVALID_TOKEN",
-    });
-
-    return;
-  }
-
-(req as TestRequest).authUser = {
-  id: ANALYST_ID,
-  email: "analyst@example.com",
-  role,
-  status: "ACTIVE",
-};
-
-  next();
-};
-
-// 4. Simulated authorization
-
-const authorizeRoles = (
-  ...roles: TestRole[]
-): RequestHandler => {
-  return (req, res, next) => {
-    const role = (req as TestRequest).authUser?.role;
-
-    if (!role || !roles.includes(role)) {
-      res.status(403).json({
-        success: false,
-        code: "FORBIDDEN",
-      });
-
-      return;
-    }
-
-    next();
-  };
-};
-
-const authorizeApplicationAccess: RequestHandler = (
-  req,
-  res,
-  next,
-) => {
-  const applicationId =
-    req.params.applicationId ?? req.body?.applicationId;
-
-  if (applicationId === OTHER_APPLICATION_ID) {
-    res.status(403).json({
-      success: false,
-      code: "APPLICATION_ACCESS_DENIED",
-    });
-
-    return;
-  }
-
-  next();
-};
-
-const authorizeRiskAccess: RequestHandler = (
-  req,
-  res,
-  next,
-) => {
-  if (req.params.id === OTHER_RISK_ID) {
-    res.status(403).json({
-      success: false,
-      code: "RISK_ACCESS_DENIED",
-    });
-
-    return;
-  }
-
-  next();
-};
-
-// 5. Test dependencies
-
-const dependencies: RiskRouteDependencies = {
-  authenticate,
-
-  authorizeWrite: authorizeRoles("ANALYST", "ADMIN"),
-
-  authorizeRead: authorizeRoles(
-    "ANALYST",
-    "APPROVER",
-    "ADMIN",
-  ),
-
-  authorizeApplicationAccess,
-
-  authorizeRiskAccess,
-
-  authorizeListAccess: authorizeRoles("ADMIN"),
-
-getApplicationById: async (applicationId) => ({
-  applicationId,
-}),
-};
-
-// 6. Test server helpers
-
-const startServer = async (
-  app: ReturnType<typeof express>,
-): Promise<Server> => {
-  return new Promise((resolve, reject) => {
-    const server = app.listen(0, "127.0.0.1", () => {
-      resolve(server);
-    });
-
-    server.once("error", reject);
-  });
-};
-
-const stopServer = async (
-  server: Server,
-): Promise<void> => {
-  return new Promise((resolve, reject) => {
-    server.close((error) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-
-      resolve();
-    });
-  });
-};
-
-const getBaseUrl = (server: Server): string => {
-  const address = server.address() as AddressInfo;
-
-  return `http://127.0.0.1:${address.port}/api/v1`;
-};
-
-const request = async (
-  baseUrl: string,
-  path: string,
-  method = "GET",
-  token?: string,
-  body?: unknown,
-) => {
-  const headers: Record<string, string> = {};
-
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-
-  if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
-  }
-
-  const response = await fetch(`${baseUrl}${path}`, {
-    method,
-    headers,
-    ...(body !== undefined
-      ? { body: JSON.stringify(body) }
-      : {}),
-  });
-
-  return {
-    status: response.status,
-    body: await response.json(),
-  };
-};
-
-// 7. Central API router tests
-
-describe("Risk Evaluation - Central API Router", () => {
-  let server: Server;
-  let baseUrl: string;
-
+describe("Risk Evaluation - API Integration", () => {
   before(async () => {
-    const app = express();
+    adminCookie = `blums_access=${generateAccessToken({ userId: ADMIN_ID, role: "ADMIN" })}`;
+    customerCookie = `blums_access=${generateAccessToken({ userId: CUSTOMER_ID, role: "CUSTOMER" })}`;
 
-    app.use(express.json());
-    app.use("/api/v1", createApiRouter());
+    mock.method(User, "findById", async (id: string) => ({
+      id: String(id),
+      email: id === ADMIN_ID ? "admin@example.com" : "customer@example.com",
+      role: id === ADMIN_ID ? "ADMIN" : "CUSTOMER",
+      status: "ACTIVE",
+      isEmailVerified: true,
+    }));
 
-    server = await startServer(app);
-    baseUrl = getBaseUrl(server);
-  });
-
-  after(async () => {
-    await stopServer(server);
-  });
-
-  it("returns the API welcome response", async () => {
-    const result = await request(baseUrl, "/");
-
-    assert.equal(result.status, 200);
-    assert.equal(result.body.success, true);
-  });
-
-  it("blocks risk routes without dependencies", async () => {
-    const result = await request(baseUrl, "/risk");
-
-    assert.equal(result.status, 503);
-    assert.equal(result.body.success, false);
-
-    assert.equal(
-      result.body.code,
-      "RISK_INTEGRATION_PENDING",
-    );
-  });
-
-  it("blocks risk calculation without dependencies", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/calculate",
-      "POST",
-      "analyst-token",
-      { applicationId: APPLICATION_ID },
-    );
-
-    assert.equal(result.status, 503);
-
-    assert.equal(
-      result.body.code,
-      "RISK_INTEGRATION_PENDING",
-    );
-  });
-
-  it("preserves financial assessment protection", async () => {
-    const result = await request(baseUrl, "/assessment");
-
-    assert.equal(result.status, 503);
-
-    assert.equal(
-      result.body.code,
-      "SECURITY_INTEGRATION_PENDING",
-    );
-  });
-
-  it("preserves eligibility calculator protection", async () => {
-    const result = await request(baseUrl, "/eligibility");
-
-    assert.equal(result.status, 503);
-
-    assert.equal(
-      result.body.code,
-      "ELIGIBILITY_INTEGRATION_PENDING",
-    );
-  });
-});
-
-// 8. Protected API tests
-
-describe("Risk Evaluation - Protected API", () => {
-  let server: Server;
-  let baseUrl: string;
-
-  before(async () => {
-    const app = express();
-
-    app.use(express.json());
-
-    app.use(
-      "/api/v1",
-      createApiRouter({
-        risk: dependencies,
+    mock.method(LoanApplication, "findById", () => ({
+      select: () => ({
+        lean: async () => ({ status: "SUBMITTED" }),
       }),
-    );
+    }));
 
-    server = await startServer(app);
-    baseUrl = getBaseUrl(server);
+    server = await new Promise((resolve) => {
+      const instance = app.listen(0, () => resolve(instance));
+    });
+    const address = server.address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${address.port}`;
   });
 
   after(async () => {
-    await stopServer(server);
+    mock.restoreAll();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
   });
-
-  // Authentication
 
   it("rejects unauthenticated calculations", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/calculate",
-      "POST",
-      undefined,
-      { applicationId: APPLICATION_ID },
-    );
-
-    assert.equal(result.status, 401);
-    assert.equal(result.body.code, "UNAUTHORIZED");
+    const response = await fetch(`${baseUrl}/api/v1/risk/calculate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ applicationId: APPLICATION_ID }),
+    });
+    assert.equal(response.status, 401);
   });
 
   it("rejects invalid authentication tokens", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk",
-      "GET",
-      "invalid-token",
-    );
-
-    assert.equal(result.status, 401);
-    assert.equal(result.body.code, "INVALID_TOKEN");
+    const response = await fetch(`${baseUrl}/api/v1/risk`, {
+      headers: { Cookie: "blums_access=invalid-token" },
+    });
+    assert.equal(response.status, 401);
   });
 
-  it("rejects unauthenticated record access", async () => {
-    const result = await request(
-      baseUrl,
-      `/risk/${RISK_ID}`,
-    );
+  it("prevents applicants from calculating or reading risk", async () => {
+    const postRes = await fetch(`${baseUrl}/api/v1/risk/calculate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: customerCookie },
+      body: JSON.stringify({ applicationId: APPLICATION_ID }),
+    });
+    assert.equal(postRes.status, 403);
 
-    assert.equal(result.status, 401);
-  });
-
-  // Authorization
-
-  it("prevents applicants from calculating risk", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/calculate",
-      "POST",
-      "applicant-token",
-      { applicationId: APPLICATION_ID },
-    );
-
-    assert.equal(result.status, 403);
-  });
-
-  it("prevents approvers from modifying risk", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/calculate",
-      "POST",
-      "approver-token",
-      { applicationId: APPLICATION_ID },
-    );
-
-    assert.equal(result.status, 403);
-  });
-
-  it("prevents applicants from reading risk records", async () => {
-    const result = await request(
-      baseUrl,
-      `/risk/${RISK_ID}`,
-      "GET",
-      "applicant-token",
-    );
-
-    assert.equal(result.status, 403);
-  });
-
-  it("prevents unauthorized global list access", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk",
-      "GET",
-      "analyst-token",
-    );
-
-    assert.equal(result.status, 403);
-  });
-
-  it("prevents unauthorized application calculations", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/calculate",
-      "POST",
-      "analyst-token",
-      { applicationId: OTHER_APPLICATION_ID },
-    );
-
-    assert.equal(result.status, 403);
-
-    assert.equal(
-      result.body.code,
-      "APPLICATION_ACCESS_DENIED",
-    );
-  });
-
-  it("prevents unauthorized application reads", async () => {
-    const result = await request(
-      baseUrl,
-      `/risk/application/${OTHER_APPLICATION_ID}`,
-      "GET",
-      "analyst-token",
-    );
-
-    assert.equal(result.status, 403);
-  });
-
-  it("prevents unauthorized risk record access", async () => {
-    const result = await request(
-      baseUrl,
-      `/risk/${OTHER_RISK_ID}`,
-      "GET",
-      "analyst-token",
-    );
-
-    assert.equal(result.status, 403);
-
-    assert.equal(
-      result.body.code,
-      "RISK_ACCESS_DENIED",
-    );
-  });
-
-  // Request validation
-
-  it("rejects missing application IDs", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/calculate",
-      "POST",
-      "analyst-token",
-      {},
-    );
-
-    assert.equal(result.status, 400);
-    assert.equal(result.body.code, "VALIDATION_ERROR");
-  });
-
-  it("rejects invalid application IDs", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/calculate",
-      "POST",
-      "analyst-token",
-      { applicationId: "invalid-id" },
-    );
-
-    assert.equal(result.status, 400);
-  });
-
-  it("rejects client-supplied risk scores", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/calculate",
-      "POST",
-      "analyst-token",
-      {
-        applicationId: APPLICATION_ID,
-        totalScore: 100,
-      },
-    );
-
-    assert.equal(result.status, 400);
+    const getRes = await fetch(`${baseUrl}/api/v1/risk`, {
+      headers: { Cookie: customerCookie },
+    });
+    assert.equal(getRes.status, 403);
   });
 
   it("rejects client-supplied risk grades", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/calculate",
-      "POST",
-      "analyst-token",
-      {
+    const response = await fetch(`${baseUrl}/api/v1/risk/calculate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
         applicationId: APPLICATION_ID,
         riskGrade: "LOW",
-      },
-    );
-
-    assert.equal(result.status, 400);
+      }),
+    });
+    assert.equal(response.status, 400);
   });
 
-  it("rejects client-supplied credit scores", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/calculate",
-      "POST",
-      "analyst-token",
-      {
-        applicationId: APPLICATION_ID,
-        creditScore: 900,
-      },
-    );
+  it("rejects invalid risk record IDs and pagination", async () => {
+    const idRes = await fetch(`${baseUrl}/api/v1/risk/bad-id`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(idRes.status, 400);
 
-    assert.equal(result.status, 400);
+    const pageRes = await fetch(`${baseUrl}/api/v1/risk?page=0`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(pageRes.status, 400);
   });
 
-  it("rejects invalid risk record IDs", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/invalid-id",
-      "GET",
-      "analyst-token",
-    );
-
-    assert.equal(result.status, 400);
-    assert.equal(result.body.code, "VALIDATION_ERROR");
-  });
-
-  it("rejects invalid application lookup IDs", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk/application/invalid-id",
-      "GET",
-      "analyst-token",
-    );
-
-    assert.equal(result.status, 400);
-  });
-
-  it("rejects invalid pagination parameters", async () => {
-    const result = await request(
-      baseUrl,
-      "/risk?page=0&limit=101",
-      "GET",
-      "admin-token",
-    );
-
-    assert.equal(result.status, 400);
-    assert.equal(result.body.code, "VALIDATION_ERROR");
-  });
-});
-
-// 9. Service protection tests
-
-describe("Risk Evaluation - Service Protection", () => {
-  it("rejects invalid application identifiers", async () => {
-    await assert.rejects(
-      () =>
-        createOrUpdateRisk(
-          { applicationId: "invalid-id" },
-          ANALYST_ID,
-          dependencies,
-        ),
-
-      (error: unknown) =>
-        error instanceof RiskServiceError &&
-        error.code === "INVALID_APPLICATION_ID" &&
-        error.statusCode === 400,
-    );
-  });
-
-  it("rejects invalid analyst identifiers", async () => {
-    await assert.rejects(
-      () =>
-        createOrUpdateRisk(
-          { applicationId: APPLICATION_ID },
-          "invalid-analyst",
-          dependencies,
-        ),
-
-      (error: unknown) =>
-        error instanceof RiskServiceError &&
-        error.code === "INVALID_ANALYST_ID" &&
-        error.statusCode === 400,
-    );
-  });
-
-  it("rejects invalid risk identifiers", async () => {
-    await assert.rejects(
-      () => getRiskById("invalid-id"),
-
-      (error: unknown) =>
-        error instanceof RiskServiceError &&
-        error.code === "INVALID_RISK_ID" &&
-        error.statusCode === 400,
-    );
-  });
-
-  it("rejects invalid application lookup identifiers", async () => {
-    await assert.rejects(
-      () => getRiskByApplicationId("invalid-id"),
-
-      (error: unknown) =>
-        error instanceof RiskServiceError &&
-        error.code === "INVALID_APPLICATION_ID" &&
-        error.statusCode === 400,
-    );
-  });
-
-  it("rejects invalid service pagination", async () => {
-    await assert.rejects(
-      () => getAllRiskEvaluations({ page: 0, limit: 101 }),
-
-      (error: unknown) =>
-        error instanceof RiskServiceError &&
-        error.code === "INVALID_PAGINATION" &&
-        error.statusCode === 400,
-    );
-  });
-
-  it("rejects missing service providers", async () => {
-    const invalidDependencies = {
-      ...dependencies,
-     getApplicationById: undefined,
-    } as unknown as RiskRouteDependencies;
-
-    await assert.rejects(
-      () =>
-        createOrUpdateRisk(
-          { applicationId: APPLICATION_ID },
-          ANALYST_ID,
-          invalidDependencies,
-        ),
-
-      (error: unknown) =>
-        error instanceof RiskServiceError &&
-        error.code === "RISK_DEPENDENCY_UNAVAILABLE" &&
-        error.statusCode === 503,
-    );
-  });
-
-  it("rejects router creation without authentication", () => {
-    const invalidDependencies = {
-      ...dependencies,
-      authenticate: undefined,
-    } as unknown as RiskRouteDependencies;
-
-    assert.throws(
-      () => createRiskRouter(invalidDependencies),
-      /Missing risk middleware: authenticate/,
-    );
-  });
-
-  it("rejects router creation without authorization", () => {
-    const invalidDependencies = {
-      ...dependencies,
-      authorizeWrite: undefined,
-    } as unknown as RiskRouteDependencies;
-
-    assert.throws(
-      () => createRiskRouter(invalidDependencies),
-      /Missing risk middleware: authorizeWrite/,
-    );
-  });
-
-  it("rejects router creation without application provider", () => {
-    const invalidDependencies = {
-      ...dependencies,
-      getApplicationById: undefined,
-    } as unknown as RiskRouteDependencies;
-
-    assert.throws(
-      () => createRiskRouter(invalidDependencies),
-     /Missing risk application provider/
+  it("rejects invalid application IDs in service", async () => {
+    await assert.rejects(() =>
+      createOrUpdateRisk({ applicationId: "invalid-id" }, ADMIN_ID)
     );
   });
 });

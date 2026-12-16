@@ -17,6 +17,7 @@ import {
   EligibilityServiceError,
 } from "../eligibility/eligibility.service.js";
 
+import { LoanApplication } from "../loan-applications/loan-application.model.js";
 import { RiskModel } from "./risk.model.js";
 import { evaluateRisk } from "./risk.scorecard.js";
 
@@ -70,6 +71,21 @@ export interface RiskDependencies {
     applicationId: string,
   ) => Promise<RiskApplicationData | null>;
 }
+
+const defaultRiskDependencies: RiskDependencies = {
+  getApplicationById: async (applicationId) => {
+    const application = await LoanApplication.findOne({
+      _id: applicationId,
+      status: { $ne: "DRAFT" },
+    })
+      .select("_id")
+      .lean();
+
+    return application
+      ? { applicationId: String(application._id) }
+      : null;
+  },
+};
 
 // 4. Pagination response
 
@@ -215,7 +231,7 @@ const getRequiredEligibility = async (
 export const createOrUpdateRisk = async (
   input: CalculateRiskBody,
   evaluatedBy: string,
-  dependencies: RiskDependencies,
+  dependencies: RiskDependencies = defaultRiskDependencies,
 ): Promise<RiskEvaluation> => {
   const applicationId = validateObjectId(
     input.applicationId,
