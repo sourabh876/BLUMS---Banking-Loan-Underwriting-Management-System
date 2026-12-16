@@ -16,7 +16,10 @@ import {
 const router = Router();
 
 // All loan product routes require authentication.
-router.use(authenticate);
+router.use(
+  ["/loan-products", "/admin/loan-products"],
+  authenticate
+);
 
 // READ: All authorized application roles.
 const canViewLoanProducts = authorizeRoles(

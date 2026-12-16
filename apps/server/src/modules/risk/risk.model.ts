@@ -14,16 +14,43 @@ type RiskDocument = Omit<
   updatedAt: Date;
 };
 
-const nonNegative = {
-  type: Number,
-  required: true,
-  min: 0,
-};
+// 1. Reusable number validation
 
 const requiredNumber = {
   type: Number,
   required: true,
+  validate: {
+    validator: (value: number) => Number.isFinite(value),
+    message: "Value must be a finite number",
+  },
 };
+
+const nonNegative = {
+  ...requiredNumber,
+  min: 0,
+};
+
+const nonNegativeInteger = {
+  ...nonNegative,
+  validate: {
+    validator: (value: number) =>
+      Number.isSafeInteger(value),
+    message: "Value must be a valid integer",
+  },
+};
+
+const nullableNumber = {
+  type: Number,
+  default: null,
+  min: 0,
+  validate: {
+    validator: (value: number | null) =>
+      value === null || Number.isFinite(value),
+    message: "Value must be null or a finite number",
+  },
+};
+
+// 2. Risk reason schema
 
 const reasonSchema = new Schema(
   {
@@ -48,40 +75,44 @@ const reasonSchema = new Schema(
   { _id: false }
 );
 
+// 3. Risk score breakdown
+
 const scoreBreakdownSchema = new Schema(
   {
     creditScore: {
-      ...nonNegative,
+      ...nullableNumber,
       max: 35,
     },
 
     foirScore: {
-      ...nonNegative,
+      ...nullableNumber,
       max: 25,
     },
 
     employmentScore: {
-      ...nonNegative,
+      ...nullableNumber,
       max: 15,
     },
 
     repaymentCapacityScore: {
-      ...nonNegative,
+      ...nullableNumber,
       max: 15,
     },
 
     netWorthScore: {
-      ...nonNegative,
+      ...nullableNumber,
       max: 10,
     },
 
     totalScore: {
-      ...nonNegative,
+      ...nullableNumber,
       max: 100,
     },
   },
   { _id: false }
 );
+
+// 4. Main Risk Evaluation schema
 
 const riskSchema = new Schema<RiskDocument>(
   {
@@ -105,14 +136,7 @@ const riskSchema = new Schema<RiskDocument>(
     },
 
     applicant: {
-      creditScore: {
-        type: Number,
-        min: 300,
-        max: 900,
-        default: null,
-      },
-
-      employmentDurationMonths: nonNegative,
+      employmentDurationMonths: nonNegativeInteger,
     },
 
     financials: {
@@ -137,11 +161,7 @@ const riskSchema = new Schema<RiskDocument>(
     },
 
     eligibility: {
-      projectedFOIR: {
-        type: Number,
-        min: 0,
-        default: null,
-      },
+      projectedFOIR: nullableNumber,
 
       requestedEMI: nonNegative,
 
@@ -156,34 +176,6 @@ const riskSchema = new Schema<RiskDocument>(
         "NOT_ELIGIBLE",
       ],
       required: true,
-    },
-
-    policy: {
-      minCreditScore: {
-        ...requiredNumber,
-        min: 300,
-        max: 900,
-      },
-
-      maxFOIR: {
-        ...requiredNumber,
-        min: Number.MIN_VALUE,
-        max: 100,
-      },
-
-      minEmploymentDurationMonths: nonNegative,
-
-      minResidualIncome: nonNegative,
-
-      lowRiskMinScore: {
-        ...nonNegative,
-        max: 100,
-      },
-
-      mediumRiskMinScore: {
-        ...nonNegative,
-        max: 100,
-      },
     },
 
     scoreBreakdown: {
@@ -235,7 +227,7 @@ const riskSchema = new Schema<RiskDocument>(
   }
 );
 
-// Indexes for efficient filtering and reporting
+// 5. Indexes for filtering and reporting
 
 riskSchema.index({
   riskGrade: 1,
@@ -251,6 +243,8 @@ riskSchema.index({
   evaluatedBy: 1,
   evaluatedAt: -1,
 });
+
+// 6. Export Risk Evaluation model
 
 export const RiskModel = model<RiskDocument>(
   "RiskEvaluation",

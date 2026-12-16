@@ -18,7 +18,7 @@ import mongoose, { Types } from "mongoose";
 
 import {
   ApprovalStatus,
-  type RiskPolicy,
+  RiskGrade,
 } from "@blums/shared";
 
 import {
@@ -78,15 +78,6 @@ const dependencies: ApprovalDependencies = {
   getApplicationById: async (applicationId) => ({
     applicationId,
   }),
-};
-
-const riskPolicy: RiskPolicy = {
-  minCreditScore: 650,
-  maxFOIR: 50,
-  minEmploymentDurationMonths: 12,
-  minResidualIncome: 10000,
-  lowRiskMinScore: 75,
-  mediumRiskMinScore: 50,
 };
 
 // 3. Database safety guard
@@ -185,7 +176,6 @@ async function createEligibility(
     financialAssessmentId,
 
     applicant: {
-      age: 30,
       employmentDurationMonths: 60,
     },
 
@@ -202,40 +192,32 @@ async function createEligibility(
       totalMonthlyDebtPayments: 0,
     },
 
-    policy: {
-      minMonthlyIncome: 25000,
-      maxFOIR: 50,
-      minLoanAmount: 50000,
-      maxLoanAmount: 2000000,
-      minTenureMonths: 12,
-      maxTenureMonths: 60,
-      minAge: 21,
-      maxAgeAtMaturity: 65,
-      minEmploymentDurationMonths: 12,
-      minResidualIncome: 10000,
-    },
+policy: {
+  minLoanAmount: 50000,
+  maxLoanAmount: 2000000,
+  minTenureMonths: 12,
+  maxTenureMonths: 60,
+},
 
     status: "ELIGIBLE",
 
-    metrics: {
-      totalMonthlyIncome: 80000,
-      totalMonthlyExpenses: 25000,
-      existingMonthlyDebt: 0,
-      disposableIncome: 55000,
-      currentFOIR: 0,
-      projectedFOIR: 12.5,
-      maxEMIByFOIR: 40000,
-      maxEMIByDisposableIncome: 45000,
-      maxEligibleEMI: 40000,
-      requestedEMI: 10000,
-      maxAffordableLoanAmount: 2400000,
-      maxEligibleLoanAmount: 2000000,
-      recommendedLoanAmount: 600000,
-      residualIncomeAfterEMI: 45000,
-      totalRepaymentAmount: 600000,
-      totalInterestPayable: 0,
-      ageAtLoanMaturity: 35,
-    },
+metrics: {
+  totalMonthlyIncome: 80000,
+  totalMonthlyExpenses: 25000,
+  existingMonthlyDebt: 0,
+  disposableIncome: 55000,
+  currentFOIR: 0,
+  projectedFOIR: 12.5,
+  maxEMIByDisposableIncome: 55000,
+  maxEligibleEMI: 55000,
+  requestedEMI: 10000,
+  maxAffordableLoanAmount: 3300000,
+  maxEligibleLoanAmount: 2000000,
+  recommendedLoanAmount: 600000,
+  residualIncomeAfterEMI: 45000,
+  totalRepaymentAmount: 600000,
+  totalInterestPayable: 0,
+},
 
     reasons: [],
     calculatedBy: new Types.ObjectId(ANALYST_ID),
@@ -245,7 +227,7 @@ async function createEligibility(
 
 // 6. Prepare underwriting records
 
-async function prepareRecords(creditScore = 850) {
+async function prepareRecords() {
   const assessment = await createAssessment();
 
   const eligibility = await createEligibility(
@@ -258,10 +240,7 @@ async function prepareRecords(creditScore = 850) {
     {
       getApplicationById: async (applicationId) => ({
         applicationId,
-        creditScore,
       }),
-
-      getRiskPolicy: async () => riskPolicy,
     },
   );
 
@@ -291,17 +270,16 @@ const initiateApproval = (
     providers,
   );
 
-async function prepareApproval(creditScore = 850) {
-  await prepareRecords(creditScore);
+async function prepareApproval() {
+  await prepareRecords();
 
   return initiateApproval();
 }
 
 async function prepareReview(
   reviewerId = APPROVER_ID,
-  creditScore = 850,
 ) {
-  const approval = await prepareApproval(creditScore);
+  const approval = await prepareApproval();
 
   return startApprovalReview(
     approval._id.toString(),
@@ -310,7 +288,6 @@ async function prepareReview(
     "Underwriting records reviewed",
   );
 }
-
 const expectServiceError = (
   code: string,
   statusCode: number,
@@ -488,32 +465,38 @@ describe(
       );
     });
 
-    // Test 6: Approve eligible loan
+    // Test 6: Unclassified risk approval protection
 
-    it("approves an eligible low-risk application", async () => {
-      const approval = await prepareReview();
+it("prevents approval of unclassified risk applications", async () => {
+  const approval = await prepareReview();
 
-      const result = await updateApprovalDecision(
+  await assert.rejects(
+    () =>
+      updateApprovalDecision(
         approval._id.toString(),
         {
           decision: ApprovalStatus.APPROVED,
-          remarks: "All requirements satisfied",
+          remarks: "Approval requested",
         },
         APPROVER_ID,
-      );
+      ),
+    expectServiceError(
+      "RISK_APPROVAL_BLOCKED",
+      409,
+    ),
+  );
 
-      assert.equal(
-        result.status,
-        ApprovalStatus.APPROVED,
-      );
+  const stored = await getApprovalById(
+    approval._id.toString(),
+  );
 
-      assert.equal(
-        result.decidedBy?.toString(),
-        APPROVER_ID,
-      );
+  assert.equal(
+    stored.status,
+    ApprovalStatus.UNDER_REVIEW,
+  );
 
-      assert.ok(result.decidedAt);
-    });
+  assert.equal(stored.decidedAt, undefined);
+});
 
     // Test 7: Reject application
 
@@ -612,28 +595,33 @@ describe(
       );
     });
 
-    // Test 11: Self-approval protection
+// Test 11: Self-approval protection
 
-    it("prevents initiators from approving their own applications", async () => {
-      const approval = await prepareReview(ANALYST_ID);
+it("prevents initiators from approving their own applications", async () => {
+  const approval = await prepareReview();
 
-      await assert.rejects(() =>
-        updateApprovalDecision(
-          approval._id.toString(),
-          { decision: ApprovalStatus.APPROVED },
-          ANALYST_ID,
-        ),
-      );
-
-      const stored = await getApprovalById(
+  await assert.rejects(
+    () =>
+      updateApprovalDecision(
         approval._id.toString(),
-      );
+        { decision: ApprovalStatus.APPROVED },
+        ANALYST_ID,
+      ),
+    {
+      code: "SELF_REVIEW_NOT_ALLOWED",
+      statusCode: 403,
+    },
+  );
 
-      assert.equal(
-        stored.status,
-        ApprovalStatus.UNDER_REVIEW,
-      );
-    });
+  const stored = await getApprovalById(
+    approval._id.toString(),
+  );
+
+  assert.equal(
+    stored.status,
+    ApprovalStatus.UNDER_REVIEW,
+  );
+});
 
     // Test 12: Assigned approver protection
 
@@ -660,29 +648,45 @@ describe(
 
     // Test 13: Final status protection
 
-    it("prevents reopening approved applications", async () => {
-      const approval = await prepareReview();
+it("prevents reopening approved applications", async () => {
+  const approval = await prepareReview();
 
-      await updateApprovalDecision(
+  // Simulate an existing approved record in the test database.
+  assertTestDatabase();
+
+  await ApprovalModel.updateOne(
+    { _id: approval._id },
+    {
+      $set: {
+        status: ApprovalStatus.APPROVED,
+        decidedBy: APPROVER_ID,
+        decidedAt: new Date(),
+      },
+    },
+  ).exec();
+
+  await assert.rejects(
+    () =>
+      startApprovalReview(
         approval._id.toString(),
-        { decision: ApprovalStatus.APPROVED },
         APPROVER_ID,
-      );
+        dependencies,
+      ),
+    expectServiceError(
+      "INVALID_TRANSITION",
+      409,
+    ),
+  );
 
-      await assert.rejects(
-        () =>
-          startApprovalReview(
-            approval._id.toString(),
-            APPROVER_ID,
-            dependencies,
-          ),
+  const stored = await getApprovalById(
+    approval._id.toString(),
+  );
 
-        expectServiceError(
-          "INVALID_TRANSITION",
-          409,
-        ),
-      );
-    });
+  assert.equal(
+    stored.status,
+    ApprovalStatus.APPROVED,
+  );
+});
 
     // Test 14: Missing application
 
@@ -825,72 +829,77 @@ describe(
       );
     });
 
-    // Test 21: High-risk approval protection
+    // Test 21: Manual review protection
 
-    it("prevents approval of high-risk applications", async () => {
-      const approval = await prepareReview(
-        APPROVER_ID,
-        500,
-      );
+it("prevents approval when risk requires manual review", async () => {
+  const approval = await prepareReview();
 
-      await assert.rejects(() =>
-        updateApprovalDecision(
-          approval._id.toString(),
-          { decision: ApprovalStatus.APPROVED },
-          APPROVER_ID,
-        ),
-      );
+  const risk = await RiskModel.findById(
+    approval.riskId,
+  ).exec();
 
-      const stored = await getApprovalById(
+  assert.ok(risk);
+
+  assert.equal(risk.riskGrade, RiskGrade.UNCLASSIFIED);
+  assert.equal(risk.recommendation, "MANUAL_REVIEW");
+
+  await assert.rejects(
+    () =>
+      updateApprovalDecision(
         approval._id.toString(),
-      );
+        { decision: ApprovalStatus.APPROVED },
+        APPROVER_ID,
+      ),
+    expectServiceError("RISK_APPROVAL_BLOCKED", 409),
+  );
 
-      assert.equal(
-        stored.status,
-        ApprovalStatus.UNDER_REVIEW,
-      );
-    });
+  const stored = await getApprovalById(
+    approval._id.toString(),
+  );
+
+  assert.equal(stored.status, ApprovalStatus.UNDER_REVIEW);
+});
 
     // Test 22: Approval history persistence
 
-    it("persists approval history correctly", async () => {
-      const approval = await prepareReview();
+it("persists approval history correctly", async () => {
+  const approval = await prepareReview();
 
-      await updateApprovalDecision(
-        approval._id.toString(),
-        {
-          decision: ApprovalStatus.APPROVED,
-          remarks: "Approved after verification",
-        },
-        APPROVER_ID,
-      );
+  await updateApprovalDecision(
+    approval._id.toString(),
+    {
+      decision: ApprovalStatus.ON_HOLD,
+      remarks: "Additional verification required",
+    },
+    APPROVER_ID,
+  );
 
-      const stored = await getApprovalById(
-        approval._id.toString(),
-      );
+  const stored = await getApprovalById(
+    approval._id.toString(),
+  );
 
-      assert.equal(stored.history.length, 2);
+  assert.equal(stored.history.length, 2);
 
-      assert.equal(
-        stored.history[1]?.previousStatus,
-        ApprovalStatus.UNDER_REVIEW,
-      );
+  assert.equal(
+    stored.history[1]?.previousStatus,
+    ApprovalStatus.UNDER_REVIEW,
+  );
 
-      assert.equal(
-        stored.history[1]?.newStatus,
-        ApprovalStatus.APPROVED,
-      );
+  assert.equal(
+    stored.history[1]?.newStatus,
+    ApprovalStatus.ON_HOLD,
+  );
 
-      assert.equal(
-        stored.history[1]?.performedBy.toString(),
-        APPROVER_ID,
-      );
+  assert.equal(
+    stored.history[1]?.performedBy.toString(),
+    APPROVER_ID,
+  );
 
-      assert.equal(
-        stored.history[1]?.remarks,
-        "Approved after verification",
-      );
-    });
+  assert.equal(
+    stored.history[1]?.remarks,
+    "Additional verification required",
+  );
+});
 
     // Test 23: Pagination
 
@@ -956,94 +965,82 @@ describe(
       );
     });
 
-    // Test 26: Generate sanction letter
+    // Test 26: Unconfirmed sanction terms protection
 
-    it("generates sanction letter for approved loans", async () => {
-      const approval = await prepareReview();
+it("rejects sanction letters when lending terms are unconfirmed", async () => {
+  const approval = await prepareReview();
 
-      await updateApprovalDecision(
-        approval._id.toString(),
-        { decision: ApprovalStatus.APPROVED },
-        APPROVER_ID,
-      );
+  assertTestDatabase();
 
-      const letter = await generateSanctionLetter(
-        APPLICATION_ID,
-      );
+  // Simulate an existing approved record.
+  await ApprovalModel.updateOne(
+    { _id: approval._id },
+    {
+      $set: {
+        status: ApprovalStatus.APPROVED,
+        decidedBy: APPROVER_ID,
+        decidedAt: new Date(),
+      },
+    },
+  ).exec();
 
-      assert.equal(letter.status, "SANCTIONED");
-      assert.equal(letter.currency, "INR");
-      assert.equal(letter.applicationId, APPLICATION_ID);
-      assert.equal(letter.sanctionedAmount, 600000);
-      assert.equal(letter.interestRate, 0);
-      assert.equal(letter.tenureMonths, 60);
-      assert.equal(letter.monthlyEMI, 10000);
-      assert.equal(letter.approvedBy, APPROVER_ID);
+  await assert.rejects(
+    () => generateSanctionLetter(APPLICATION_ID),
 
-      assert.equal(
-        letter.approvalId,
-        approval._id.toString(),
-      );
+    expectServiceError(
+      "SANCTION_TERMS_UNCONFIRMED",
+      409,
+    ),
+  );
+});
 
-      assert.equal(
-        letter.sanctionReference,
-        `BLUMS-SL-${approval._id.toString().toUpperCase()}`,
-      );
+// Test 27: Sanction letter before approval
 
-      assert.ok(letter.approvedAt instanceof Date);
-      assert.ok(letter.termsAndConditions.length > 0);
-    });
+it("rejects sanction letters before loan approval", async () => {
+  await prepareReview();
 
-    // Test 27: Sanction letter protection
+  await assert.rejects(
+    () => generateSanctionLetter(APPLICATION_ID),
+    expectServiceError("LOAN_NOT_APPROVED", 409),
+  );
+});
 
-    it("prevents sanction letters before approval", async () => {
-      await prepareApproval();
+// Test 28: Outdated sanction letter protection
 
-      await assert.rejects(
-        () => generateSanctionLetter(APPLICATION_ID),
+it("rejects sanction letters after eligibility changes", async () => {
+  const approval = await prepareReview();
 
-        expectServiceError(
-          "LOAN_NOT_APPROVED",
-          409,
+  assertTestDatabase();
+
+  const decidedAt = new Date();
+
+  await ApprovalModel.updateOne(
+    { _id: approval._id },
+    {
+      $set: {
+        status: ApprovalStatus.APPROVED,
+        decidedBy: APPROVER_ID,
+        decidedAt,
+      },
+    },
+  ).exec();
+
+  await EligibilityModel.updateOne(
+    { _id: approval.eligibilityId },
+    {
+      $set: {
+        updatedAt: new Date(
+          decidedAt.getTime() + 1000,
         ),
-      );
-    });
+      },
+    },
+    { timestamps: false },
+  ).exec();
 
-    // Test 28: Outdated sanction letter protection
-
-    it("rejects sanction letters after eligibility changes", async () => {
-      const approval = await prepareReview();
-
-      const approved = await updateApprovalDecision(
-        approval._id.toString(),
-        { decision: ApprovalStatus.APPROVED },
-        APPROVER_ID,
-      );
-
-      assert.ok(approved.decidedAt);
-
-      await EligibilityModel.updateOne(
-        { _id: approved.eligibilityId },
-
-        {
-          $set: {
-            updatedAt: new Date(
-              approved.decidedAt.getTime() + 1000,
-            ),
-          },
-        },
-
-        { timestamps: false },
-      ).exec();
-
-      await assert.rejects(
-        () => generateSanctionLetter(APPLICATION_ID),
-
-        expectServiceError(
-          "STALE_ELIGIBILITY",
-          409,
-        ),
-      );
-    });
+  await assert.rejects(
+    () => generateSanctionLetter(APPLICATION_ID),
+    expectServiceError("STALE_ELIGIBILITY", 409),
+  );
+});
   },
 );

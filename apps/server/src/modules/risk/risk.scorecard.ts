@@ -4,25 +4,7 @@ import {
   type RiskEvaluationInput,
   type RiskEvaluationResult,
   type RiskReason,
-  type RiskRecommendation,
 } from "@blums/shared";
-
-const WEIGHTS = {
-  credit: 35,
-  foir: 25,
-  employment: 15,
-  repayment: 15,
-  netWorth: 10,
-} as const;
-
-const round = (value: number): number =>
-  Math.round(value * 100) / 100;
-
-const weightedScore = (ratio: number, weight: number): number =>
-  round(Math.max(0, Math.min(1, ratio)) * weight);
-
-const ratio = (value: number, minimum: number): number =>
-  minimum === 0 ? Number(value >= 0) : value / minimum;
 
 export function evaluateRisk(
   input: RiskEvaluationInput
@@ -31,10 +13,11 @@ export function evaluateRisk(
 
   const {
     applicationId,
-    applicant,
     financials,
     eligibility,
-    policy,
+    eligibilityStatus,
+    financialAssessmentStatus,
+    financialAssessmentFlags,
   } = data;
 
   const reasons: RiskReason[] = [];
@@ -47,112 +30,7 @@ export function evaluateRisk(
     reasons.push({ code, message, severity });
   };
 
-  // Calculate individual scores
-
-  const scores = {
-    creditScore: weightedScore(
-      applicant.creditScore === null
-        ? 0
-        : (applicant.creditScore - 300) / 600,
-      WEIGHTS.credit
-    ),
-
-    foirScore: weightedScore(
-      eligibility.projectedFOIR === null
-        ? 0
-        : 1 - eligibility.projectedFOIR / policy.maxFOIR,
-      WEIGHTS.foir
-    ),
-
-    employmentScore: weightedScore(
-      ratio(
-        applicant.employmentDurationMonths,
-        policy.minEmploymentDurationMonths
-      ),
-      WEIGHTS.employment
-    ),
-
-    repaymentCapacityScore: weightedScore(
-      ratio(
-        eligibility.residualIncomeAfterEMI,
-        policy.minResidualIncome
-      ),
-      WEIGHTS.repayment
-    ),
-
-    netWorthScore: weightedScore(
-      financials.totalMonthlyIncome > 0
-        ? financials.netWorth /
-          financials.totalMonthlyIncome / 12
-        : 0,
-      WEIGHTS.netWorth
-    ),
-  };
-
-  const totalScore = round(
-    Object.values(scores).reduce(
-      (total, score) => total + score,
-      0
-    )
-  );
-
-  // Credit score verification
-
-  if (applicant.creditScore === null) {
-    addReason(
-      "CREDIT_SCORE_UNAVAILABLE",
-      "Credit score is unavailable",
-      "WARNING"
-    );
-  } else if (applicant.creditScore < policy.minCreditScore) {
-    addReason(
-      "LOW_CREDIT_SCORE",
-      "Credit score is below the minimum requirement",
-      "CRITICAL"
-    );
-  }
-
-  // FOIR verification
-
-  if (eligibility.projectedFOIR === null) {
-    addReason(
-      "FOIR_UNAVAILABLE",
-      "Projected FOIR is unavailable",
-      "CRITICAL"
-    );
-  } else if (eligibility.projectedFOIR > policy.maxFOIR) {
-    addReason(
-      "HIGH_FOIR",
-      "Projected FOIR exceeds the policy limit",
-      "CRITICAL"
-    );
-  }
-
-  // Employment verification
-
-  if (
-    applicant.employmentDurationMonths <
-    policy.minEmploymentDurationMonths
-  ) {
-    addReason(
-      "UNSTABLE_EMPLOYMENT",
-      "Employment duration is below the minimum requirement",
-      "WARNING"
-    );
-  }
-
-  // Repayment capacity verification
-
-  if (
-    eligibility.residualIncomeAfterEMI <
-    policy.minResidualIncome
-  ) {
-    addReason(
-      "INSUFFICIENT_RESIDUAL_INCOME",
-      "Insufficient repayment capacity",
-      "CRITICAL"
-    );
-  }
+  // 1. Monthly income verification
 
   if (financials.totalMonthlyIncome <= 0) {
     addReason(
@@ -162,17 +40,45 @@ export function evaluateRisk(
     );
   }
 
-  if (financials.netWorth < 0) {
+  // 2. FOIR verification
+
+  if (eligibility.projectedFOIR === null) {
     addReason(
-      "NEGATIVE_NET_WORTH",
-      "Liabilities exceed assets",
+      "FOIR_UNAVAILABLE",
+      "Projected FOIR is unavailable",
       "WARNING"
     );
   }
 
-  // Financial Assessment integration
+  // 3. Repayment capacity verification
 
-  if (data.financialAssessmentStatus !== "COMPLETED") {
+  if (eligibility.residualIncomeAfterEMI < 0) {
+    addReason(
+      "INSUFFICIENT_RESIDUAL_INCOME",
+      "Applicant has insufficient repayment capacity",
+      "CRITICAL"
+    );
+  } else if (eligibility.residualIncomeAfterEMI === 0) {
+    addReason(
+      "NO_RESIDUAL_INCOME",
+      "No remaining income after the requested EMI",
+      "WARNING"
+    );
+  }
+
+  // 4. Net worth verification
+
+  if (financials.netWorth < 0) {
+    addReason(
+      "NEGATIVE_NET_WORTH",
+      "Applicant liabilities exceed assets",
+      "WARNING"
+    );
+  }
+
+  // 5. Financial Assessment integration
+
+  if (financialAssessmentStatus !== "COMPLETED") {
     addReason(
       "ASSESSMENT_REQUIRES_REVIEW",
       "Financial assessment requires review",
@@ -180,7 +86,7 @@ export function evaluateRisk(
     );
   }
 
-  for (const flag of data.financialAssessmentFlags) {
+  for (const flag of financialAssessmentFlags) {
     addReason(
       `ASSESSMENT_${flag.code}`,
       flag.message,
@@ -188,58 +94,60 @@ export function evaluateRisk(
     );
   }
 
-  // Eligibility Calculator integration
+  // 6. Eligibility Calculator integration
 
-  if (data.eligibilityStatus === "NOT_ELIGIBLE") {
+  if (eligibilityStatus === "NOT_ELIGIBLE") {
     addReason(
       "NOT_ELIGIBLE",
       "Applicant does not meet eligibility requirements",
       "CRITICAL"
     );
   } else if (
-    data.eligibilityStatus === "CONDITIONALLY_ELIGIBLE"
+    eligibilityStatus === "CONDITIONALLY_ELIGIBLE"
   ) {
     addReason(
       "CONDITIONAL_ELIGIBILITY",
-      "Applicant requires additional review",
+      "Applicant requires additional eligibility review",
       "WARNING"
     );
   }
 
-  // Risk classification
+  // 7. Missing risk evaluation requirements
 
-  const hasCritical = reasons.some(
-    ({ severity }) => severity === "CRITICAL"
+  addReason(
+    "CREDIT_SCORE_UNAVAILABLE",
+    "Credit score information is unavailable",
+    "WARNING"
   );
 
-  const hasWarning = reasons.some(
-    ({ severity }) => severity === "WARNING"
+  addReason(
+    "RISK_POLICY_UNAVAILABLE",
+    "Approved risk grading rules are unavailable",
+    "WARNING"
   );
 
-  let riskGrade: RiskGrade;
-
-  if (hasCritical || totalScore < policy.mediumRiskMinScore) {
-    riskGrade = RiskGrade.HIGH;
-  } else if (hasWarning || totalScore < policy.lowRiskMinScore) {
-    riskGrade = RiskGrade.MEDIUM;
-  } else {
-    riskGrade = RiskGrade.LOW;
-  }
-
-  const recommendations: Record<RiskGrade, RiskRecommendation> = {
-    [RiskGrade.LOW]: "RECOMMEND_APPROVAL",
-    [RiskGrade.MEDIUM]: "MANUAL_REVIEW",
-    [RiskGrade.HIGH]: "RECOMMEND_REJECTION",
-  };
+  // 8. Return financial risk indicators for manual review
 
   return {
     applicationId,
+
     scoreBreakdown: {
-      ...scores,
-      totalScore,
+      creditScore: null,
+      foirScore: null,
+      employmentScore: null,
+      repaymentCapacityScore: null,
+      netWorthScore: null,
+      totalScore: null,
     },
-    riskGrade,
-    recommendation: recommendations[riskGrade],
+
+    riskGrade: RiskGrade.UNCLASSIFIED,
+
+    recommendation: "MANUAL_REVIEW",
+
     reasons,
+
+    remarks:
+      "Financial risk indicators have been evaluated. " +
+      "Final risk classification requires manual review.",
   };
 }

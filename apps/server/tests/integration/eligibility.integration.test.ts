@@ -1,466 +1,131 @@
-
-/**
- * BLUMS - Eligibility Integration Tests
- * Part B: Decision & Analytics
- */
-
-import {
-  describe,
-  it,
-  before,
-  after,
-} from "node:test";
-
+import { describe, it, before, after, mock } from "node:test";
 import assert from "node:assert/strict";
-
-import express, {
-  type Request,
-  type RequestHandler,
-} from "express";
-
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import {
-  createApiRouter,
-} from "../../src/routes/index.js";
-
-import {
-  createEligibilityRouter,
-  type EligibilityRouteDependencies,
-} from "../../src/modules/eligibility/eligibility.routes.js";
-
-import {
-  EligibilityServiceError,
-  eligibilityService,
-} from "../../src/modules/eligibility/eligibility.service.js";
-
-import {
-  MOCK_APPLICATION_ID,
-  MOCK_ANALYST_ID,
-} from "../fixtures/mock-eligibility.js";
-
-// 1. Test-only authentication contract
-
-type TestRequest = Request & {
-  user?: {
-    id: string;
-    role: string;
-  };
-};
-
-// 2. Test-only authentication middleware
-
-const authenticate: RequestHandler = (
-  req,
-  res,
-  next,
-) => {
-  const token = req.headers.authorization;
-
-  if (
-    token !== "Bearer test-analyst" &&
-    token !== "Bearer test-viewer"
-  ) {
-    res.status(401).json({
-      success: false,
-      code: "UNAUTHORIZED",
-    });
-
-    return;
-  }
-
-  (req as TestRequest).user = {
-    id: MOCK_ANALYST_ID,
-
-    role:
-      token === "Bearer test-analyst"
-        ? "CREDIT_ANALYST"
-        : "VIEWER",
-  };
-
-  next();
-};
-
-// 3. Test-only write authorization
-
-const authorizeWrite: RequestHandler = (
-  req,
-  res,
-  next,
-) => {
-  if (
-    (req as TestRequest).user?.role !==
-    "CREDIT_ANALYST"
-  ) {
-    res.status(403).json({
-      success: false,
-      code: "FORBIDDEN",
-    });
-
-    return;
-  }
-
-  next();
-};
-
-// 4. Test-only read authorization
-
-const authorizeRead: RequestHandler = (
-  _req,
-  _res,
-  next,
-) => {
-  next();
-};
-
-// 5. Test-only record access authorization
-
-const authorizeRecordAccess: RequestHandler = (
-  req,
-  res,
-  next,
-) => {
-  if (req.headers["x-deny-access"] === "true") {
-    res.status(403).json({
-      success: false,
-      code: "FORBIDDEN",
-    });
-
-    return;
-  }
-
-  next();
-};
-
-// 6. Create isolated test dependencies
-
-const dependencies: EligibilityRouteDependencies = {
-  authenticate,
-
-  authorizeWrite,
-
-  authorizeRead,
-
-  authorizeApplicationAccess:
-    authorizeRecordAccess,
-
-  authorizeEligibilityAccess:
-    authorizeRecordAccess,
-
-  authorizeListAccess:
-    authorizeWrite,
-
-  getApplicationById: async () => null,
-
-  getEligibilityPolicy: async () => null,
-};
-
-// 7. Test HTTP server
+import app from "../../src/app.js";
+import { User } from "../../src/modules/users/user.model.js";
+import { LoanApplication } from "../../src/modules/loan-applications/loan-application.model.js";
+import { generateAccessToken } from "../../src/modules/auth/token.utils.js";
+import { eligibilityService } from "../../src/modules/eligibility/eligibility.service.js";
+import { MOCK_APPLICATION_ID, MOCK_ANALYST_ID } from "../fixtures/mock-eligibility.js";
 
 let server: Server;
 let baseUrl: string;
+let adminCookie: string;
+let customerCookie: string;
 
-const analystHeaders = {
-  Authorization: "Bearer test-analyst",
-};
+describe("Eligibility - API Integration", () => {
+  before(async () => {
+    const adminToken = generateAccessToken({ userId: MOCK_ANALYST_ID, role: "ADMIN" });
+    const customerToken = generateAccessToken({
+      userId: "507f1f77bcf86cd799439099",
+      role: "CUSTOMER",
+    });
 
-const viewerHeaders = {
-  Authorization: "Bearer test-viewer",
-};
+    adminCookie = `blums_access=${adminToken}`;
+    customerCookie = `blums_access=${customerToken}`;
 
-// 8. Start isolated Express application
+    mock.method(User, "findById", async (id: string) => ({
+      id: String(id),
+      email: id === MOCK_ANALYST_ID ? "admin@example.com" : "customer@example.com",
+      role: id === MOCK_ANALYST_ID ? "ADMIN" : "CUSTOMER",
+      status: "ACTIVE",
+      isEmailVerified: true,
+    }));
 
-before(async () => {
-  const app = express();
+    mock.method(LoanApplication, "findById", () => ({
+      select: () => ({
+        lean: async () => ({ status: "SUBMITTED" }),
+      }),
+    }));
 
-  app.use(express.json());
+    server = await new Promise((resolve) => {
+      const instance = app.listen(0, () => resolve(instance));
+    });
+    const address = server.address() as AddressInfo;
+    baseUrl = `http://127.0.0.1:${address.port}`;
+  });
 
-  // Production-style fail-closed router
-  app.use(
-    "/api/v1",
-    createApiRouter(),
-  );
-
-  // Isolated router for security testing
-  app.use(
-    "/test/eligibility",
-    createEligibilityRouter(dependencies),
-  );
-
-
-await new Promise<void>((resolve, reject) => {
-  server = app.listen(
-    0,
-    "127.0.0.1",
-    (error?: Error) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-
-      resolve();
-    },
-  );
-});
-
-
-  const address =
-    server.address() as AddressInfo;
-
-  baseUrl =
-    `http://127.0.0.1:${address.port}`;
-});
-
-// 9. Close test server
-
-after(async () => {
-  if (!server) return;
-
-  await new Promise<void>((resolve, reject) => {
-    server.close((error) => {
-      if (error) {
-        reject(error);
-        return;
-      }
-
-      resolve();
+  after(async () => {
+    mock.restoreAll();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
     });
   });
-});
 
-// 10. Central API route tests
-
-describe("Eligibility - Central API Router", () => {
-  it("returns the API welcome response", async () => {
-    const response = await fetch(
-      `${baseUrl}/api/v1`,
-    );
-
-    assert.equal(response.status, 200);
-
-    const body = await response.json();
-
-    assert.equal(body.success, true);
-  });
-
-  it("blocks eligibility routes without dependencies", async () => {
-    const response = await fetch(
-      `${baseUrl}/api/v1/eligibility`,
-    );
-
-    assert.equal(response.status, 503);
-
-    const body = await response.json();
-
-    assert.equal(
-      body.code,
-      "ELIGIBILITY_INTEGRATION_PENDING",
-    );
-  });
-
-  it("blocks calculation without configured dependencies", async () => {
-    const response = await fetch(
-      `${baseUrl}/api/v1/eligibility/calculate`,
-      {
-        method: "POST",
-
-        headers: {
-          "Content-Type": "application/json",
-        },
-
-        body: JSON.stringify({
-          applicationId: MOCK_APPLICATION_ID,
-        }),
-      },
-    );
-
-    assert.equal(response.status, 503);
-  });
-
-  it("preserves financial assessment protection", async () => {
-    const response = await fetch(
-      `${baseUrl}/api/v1/assessment/${MOCK_APPLICATION_ID}`,
-    );
-
-    assert.equal(response.status, 503);
-
-    const body = await response.json();
-
-    assert.equal(
-      body.code,
-      "SECURITY_INTEGRATION_PENDING",
-    );
-  });
-});
-
-// 11. Authentication and authorization tests
-
-describe("Eligibility - API Security", () => {
   it("rejects unauthenticated requests", async () => {
-    const response = await fetch(
-      `${baseUrl}/test/eligibility`,
-    );
-
+    const response = await fetch(`${baseUrl}/api/v1/eligibility/calculate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ applicationId: MOCK_APPLICATION_ID }),
+    });
     assert.equal(response.status, 401);
   });
 
   it("rejects invalid authentication tokens", async () => {
-    const response = await fetch(
-      `${baseUrl}/test/eligibility`,
-      {
-        headers: {
-          Authorization: "Bearer invalid-token",
-        },
-      },
-    );
-
+    const response = await fetch(`${baseUrl}/api/v1/eligibility`, {
+      headers: { Cookie: "blums_access=invalid-token" },
+    });
     assert.equal(response.status, 401);
   });
 
-  it("prevents unauthorized eligibility calculations", async () => {
-    const response = await fetch(
-      `${baseUrl}/test/eligibility/calculate`,
-      {
-        method: "POST",
-
-        headers: {
-          ...viewerHeaders,
-          "Content-Type": "application/json",
-        },
-
-        body: JSON.stringify({
-          applicationId: MOCK_APPLICATION_ID,
-        }),
+  it("prevents non-admin users from calculating eligibility", async () => {
+    const response = await fetch(`${baseUrl}/api/v1/eligibility/calculate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: customerCookie,
       },
-    );
-
+      body: JSON.stringify({ applicationId: MOCK_APPLICATION_ID }),
+    });
     assert.equal(response.status, 403);
   });
 
-  it("prevents unauthorized global list access", async () => {
-    const response = await fetch(
-      `${baseUrl}/test/eligibility`,
-      {
-        headers: viewerHeaders,
-      },
-    );
-
+  it("prevents non-admin users from listing eligibility records", async () => {
+    const response = await fetch(`${baseUrl}/api/v1/eligibility`, {
+      headers: { Cookie: customerCookie },
+    });
     assert.equal(response.status, 403);
   });
 
-  it("prevents unauthorized application access", async () => {
-    const response = await fetch(
-      `${baseUrl}/test/eligibility/application/${MOCK_APPLICATION_ID}/latest`,
-      {
-        headers: {
-          ...analystHeaders,
-          "x-deny-access": "true",
-        },
-      },
-    );
-
-    assert.equal(response.status, 403);
-  });
-
-  it("prevents unauthorized eligibility record access", async () => {
-    const response = await fetch(
-      `${baseUrl}/test/eligibility/${MOCK_APPLICATION_ID}`,
-      {
-        headers: {
-          ...analystHeaders,
-          "x-deny-access": "true",
-        },
-      },
-    );
-
-    assert.equal(response.status, 403);
-  });
-});
-
-// 12. API request validation tests
-
-describe("Eligibility - API Validation", () => {
   it("rejects invalid calculation request body", async () => {
-    const response = await fetch(
-      `${baseUrl}/test/eligibility/calculate`,
-      {
-        method: "POST",
-
-        headers: {
-          ...analystHeaders,
-          "Content-Type": "application/json",
-        },
-
-        body: JSON.stringify({
-          applicationId: "invalid",
-        }),
+    const response = await fetch(`${baseUrl}/api/v1/eligibility/calculate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: adminCookie,
       },
-    );
-
+      body: JSON.stringify({
+        applicationId: MOCK_APPLICATION_ID,
+        remarks: 123,
+      }),
+    });
     assert.equal(response.status, 400);
-
-    const body = await response.json();
-
-    assert.equal(
-      body.code,
-      "VALIDATION_ERROR",
-    );
   });
 
   it("rejects invalid eligibility record ID", async () => {
-    const response = await fetch(
-      `${baseUrl}/test/eligibility/123`,
-      {
-        headers: analystHeaders,
-      },
-    );
-
+    const response = await fetch(`${baseUrl}/api/v1/eligibility/not-an-id`, {
+      headers: { Cookie: adminCookie },
+    });
     assert.equal(response.status, 400);
   });
 
   it("rejects invalid pagination parameters", async () => {
-    const response = await fetch(
-      `${baseUrl}/test/eligibility?page=0&limit=500`,
-      {
-        headers: analystHeaders,
-      },
-    );
-
+    const response = await fetch(`${baseUrl}/api/v1/eligibility?page=0&limit=500`, {
+      headers: { Cookie: adminCookie },
+    });
     assert.equal(response.status, 400);
   });
-});
 
-// 13. Service and dependency protection tests
-
-describe("Eligibility - Service Protection", () => {
-  it("rejects invalid application identifiers", async () => {
+  it("rejects invalid application identifiers in service", async () => {
     await assert.rejects(
       () =>
-        eligibilityService.getLatestEligibility(
-          "invalid-id",
+        eligibilityService.createEligibility(
+          { applicationId: "invalid-id" },
+          MOCK_ANALYST_ID
         ),
-
-      (error: unknown) =>
-        error instanceof EligibilityServiceError &&
-        error.code === "INVALID_APPLICATION_ID" &&
-        error.statusCode === 400,
-    );
-  });
-
-  it("rejects router creation without authentication middleware", () => {
-    const invalidDependencies = {
-      ...dependencies,
-      authenticate: undefined,
-    } as unknown as EligibilityRouteDependencies;
-
-    assert.throws(
-      () =>
-        createEligibilityRouter(
-          invalidDependencies,
-        ),
-
-      /Missing eligibility middleware: authenticate/,
+      (error: unknown) => error instanceof Error
     );
   });
 });

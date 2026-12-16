@@ -24,24 +24,18 @@ import {
 import {
   eligibilityService,
   EligibilityServiceError,
-  type EligibilityDependencies,
 } from "./eligibility.service.js";
 
 // 1. Authenticated request contract
 
-type AuthenticatedRequest = Request & {
-  user?: {
-    id?: string;
-    role?: string;
-  };
-};
+type AuthenticatedRequest = Request;
 
 // 2. Extract authenticated user ID
 
 const getUserId = (
   req: AuthenticatedRequest,
 ): string => {
-  const userId = req.user?.id;
+  const userId = req.authUser?.id;
 
   if (
     typeof userId !== "string" ||
@@ -117,49 +111,45 @@ const withAuthenticatedUser = (
   };
 };
 
-// 6. Create eligibility controller
+// 6. Export eligibility controller handlers
 
-export const createEligibilityController = (
-  dependencies: EligibilityDependencies,
-) => {
-  // POST /eligibility/calculate
+// POST /eligibility/calculate
 
-  const calculateEligibility =
-    withAuthenticatedUser(
-      async (req, res, userId) => {
-        const validation =
-          calculateEligibilityBodySchema.safeParse(
-            req.body,
-          );
+export const calculateEligibility =
+  withAuthenticatedUser(
+    async (req, res, userId) => {
+      const validation =
+        calculateEligibilityBodySchema.safeParse(
+          req.body,
+        );
 
-        if (!validation.success) {
-          sendValidationError(
-            res,
-            validation.error,
-          );
+      if (!validation.success) {
+        sendValidationError(
+          res,
+          validation.error,
+        );
 
-          return;
-        }
+        return;
+      }
 
-        const eligibility =
-          await eligibilityService.createEligibility(
-            validation.data,
-            userId,
-            dependencies,
-          );
+      const eligibility =
+        await eligibilityService.createEligibility(
+          validation.data,
+          userId,
+        );
 
-        res.status(201).json({
-          success: true,
-          message:
-            "Eligibility calculated successfully",
-          data: eligibility,
-        });
-      },
-    );
+      res.status(201).json({
+        success: true,
+        message:
+          "Eligibility calculated successfully",
+        data: eligibility,
+      });
+    },
+  );
 
-  // GET /eligibility/:eligibilityId
+// GET /eligibility/:eligibilityId
 
-  const getEligibilityById =
+export const getEligibilityById =
     withAuthenticatedUser(
       async (req, res) => {
         const validation =
@@ -190,9 +180,9 @@ export const createEligibilityController = (
       },
     );
 
-  // GET /eligibility/application/:applicationId/latest
+// GET /eligibility/application/:applicationId/latest
 
-  const getLatestEligibility =
+export const getLatestEligibility =
     withAuthenticatedUser(
       async (req, res) => {
         const validation =
@@ -223,9 +213,9 @@ export const createEligibilityController = (
       },
     );
 
-  // GET /eligibility/application/:applicationId/history
+// GET /eligibility/application/:applicationId/history
 
-  const getEligibilityHistory =
+export const getEligibilityHistory =
     withAuthenticatedUser(
       async (req, res) => {
         const paramsValidation =
@@ -272,9 +262,9 @@ export const createEligibilityController = (
       },
     );
 
-  // GET /eligibility
+// GET /eligibility
 
-  const getAllEligibilities =
+export const getAllEligibilities =
     withAuthenticatedUser(
       async (req, res) => {
         const validation =
@@ -305,18 +295,3 @@ export const createEligibilityController = (
         });
       },
     );
-
-  // Export controller handlers
-
-  return {
-    calculateEligibility,
-    getEligibilityById,
-    getLatestEligibility,
-    getEligibilityHistory,
-    getAllEligibilities,
-  };
-};
-
-export type EligibilityController = ReturnType<
-  typeof createEligibilityController
->;

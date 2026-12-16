@@ -44,7 +44,7 @@ export interface LoanSummary {
   underReviewApplications: number;
   onHoldApplications: number;
   totalRequestedAmount: number;
-  totalApprovedAmount: number;
+  totalApprovedAmount: number | null;
   approvalRate: number;
 }
 

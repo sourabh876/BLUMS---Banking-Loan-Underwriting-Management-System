@@ -21,18 +21,13 @@ import {
 } from "./assessment.service.js";
 
 // 1. Authenticated request contract
-type AuthenticatedRequest = Request & {
-  user?: {
-    id?: string;
-    role?: string;
-  };
-};
+type AuthenticatedRequest = Request;
 
 // 2. Extract authenticated analyst ID
 const getAnalystId = (
   req: AuthenticatedRequest,
 ): string | null => {
-  const analystId = req.user?.id;
+  const analystId = req.authUser?.id;
 
   if (
     typeof analystId !== "string" ||
@@ -116,7 +111,7 @@ export const createOrUpdateAssessment = async (
     // Return standardized response
     res.status(200).json({
       success: true,
-      message: "Financial assessment saved successfully",
+      message: "Financial assessment retrieved successfully",
       data: assessment,
     });
   } catch (error: unknown) {

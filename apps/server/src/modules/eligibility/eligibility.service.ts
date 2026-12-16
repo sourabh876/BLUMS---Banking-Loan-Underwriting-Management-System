@@ -29,6 +29,7 @@ import type {
   LoanEligibilityRequest,
 } from "@blums/shared";
 
+import { LoanApplication } from "../loan-applications/loan-application.model.js";
 import {
   FinancialAssessmentModel,
 } from "../assessment/assessment.model.js";
@@ -47,6 +48,7 @@ import type {
   EligibilityQuery,
   EligibilityHistoryQuery,
 } from "./eligibility.validation.js";
+
 
 // ==================================================
 // 1. Service error codes
@@ -92,19 +94,48 @@ export class EligibilityServiceError extends Error {
 
 export interface EligibilityApplicationData {
   applicationId: string;
-  age: number;
   loan: LoanEligibilityRequest;
+  policy: EligibilityPolicy;
 }
 
 export interface EligibilityDependencies {
   getApplicationById: (
     applicationId: string,
   ) => Promise<EligibilityApplicationData | null>;
-
-  getEligibilityPolicy: (
-    loanType: string,
-  ) => Promise<EligibilityPolicy | null>;
 }
+
+const defaultEligibilityDependencies: EligibilityDependencies = {
+  getApplicationById: async (applicationId) => {
+    const application = await LoanApplication.findOne({
+      _id: applicationId,
+      status: { $ne: "DRAFT" },
+    })
+      .select("_id requestedAmount loanTenureMonths productSnapshot")
+      .lean();
+
+    if (!application?.productSnapshot) {
+      return null;
+    }
+
+    const product = application.productSnapshot;
+
+    return {
+      applicationId: String(application._id),
+      loan: {
+        loanType: product.category,
+        requestedAmount: application.requestedAmount,
+        annualInterestRate: product.maxInterestRate,
+        tenureMonths: application.loanTenureMonths,
+      },
+      policy: {
+        minLoanAmount: product.minAmount,
+        maxLoanAmount: product.maxAmount,
+        minTenureMonths: product.minTenureMonths,
+        maxTenureMonths: product.maxTenureMonths,
+      },
+    };
+  },
+};
 
 // ==================================================
 // 4. Pagination response types
@@ -229,7 +260,7 @@ const createPagination = (
 export const createEligibility = async (
   input: CalculateEligibilityBody,
   calculatedBy: string,
-  dependencies: EligibilityDependencies,
+  dependencies: EligibilityDependencies = defaultEligibilityDependencies,
 ): Promise<Eligibility> => {
   const applicationId = validateObjectId(
     input.applicationId,
@@ -245,14 +276,11 @@ export const createEligibility = async (
 
   if (
     !dependencies ||
-    typeof dependencies.getApplicationById !==
-      "function" ||
-    typeof dependencies.getEligibilityPolicy !==
-      "function"
+    typeof dependencies.getApplicationById !== "function"
   ) {
     throw new EligibilityServiceError(
       "ELIGIBILITY_DEPENDENCY_UNAVAILABLE",
-      "Eligibility application or policy provider is unavailable",
+      "Eligibility application provider is unavailable",
       503,
     );
   }
@@ -320,17 +348,14 @@ export const createEligibility = async (
     );
   }
 
-  // Retrieve trusted lending policy.
-  const policy =
-    await dependencies.getEligibilityPolicy(
-      application.loan.loanType,
-    );
+  // Retrieve loan product limits from the application.
+  const policy = application.policy;
 
   if (!policy) {
     throw new EligibilityServiceError(
       "POLICY_NOT_FOUND",
-      "Eligibility policy not found for the selected loan type",
-      404,
+      "Loan product limits are unavailable",
+      422,
     );
   }
 
@@ -339,11 +364,8 @@ export const createEligibility = async (
     applicationId,
 
     applicant: {
-      age: application.age,
-
       employmentDurationMonths:
-        assessment.income
-          .employmentDurationMonths,
+        assessment.income.employmentDurationMonths,
     },
 
     loan: {
@@ -558,7 +580,7 @@ export const getEligibilityHistory = async (
 export const getAllEligibilities = async (
   query: EligibilityQuery,
 ): Promise<PaginatedEligibilityResponse> => {
- const filter: QueryFilter<EligibilityDocument> = {};
+  const filter: QueryFilter<EligibilityDocument> = {};
 
   if (query.applicationId) {
     filter.applicationId =

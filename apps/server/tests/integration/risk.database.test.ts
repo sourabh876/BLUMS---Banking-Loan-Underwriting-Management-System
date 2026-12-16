@@ -16,10 +16,7 @@ import { randomUUID } from "node:crypto";
 
 import mongoose, { Types } from "mongoose";
 
-import {
-  RiskGrade,
-  type RiskPolicy,
-} from "@blums/shared";
+import { RiskGrade } from "@blums/shared";
 
 import {
   FinancialAssessmentModel,
@@ -57,28 +54,14 @@ const TEST_DB_NAME =
 const APPLICATION_ID = new Types.ObjectId().toHexString();
 const ANALYST_ID = new Types.ObjectId().toHexString();
 
-// 2. Test risk policy
-
-const riskPolicy: RiskPolicy = {
-  minCreditScore: 650,
-  maxFOIR: 50,
-  minEmploymentDurationMonths: 12,
-  minResidualIncome: 10000,
-  lowRiskMinScore: 75,
-  mediumRiskMinScore: 50,
-};
 
 // 3. Simulated trusted dependencies
 
 const dependencies: RiskDependencies = {
   getApplicationById: async (applicationId) => ({
     applicationId,
-    creditScore: 850,
   }),
-
-  getRiskPolicy: async () => riskPolicy,
 };
-
 // 4. Database safety guard
 
 const assertTestDatabase = (): void => {
@@ -175,7 +158,6 @@ const createEligibility = async (
     financialAssessmentId,
 
     applicant: {
-      age: 30,
       employmentDurationMonths: 60,
     },
 
@@ -349,28 +331,25 @@ describe(
       );
     });
 
-    // Test 2: Verify calculated risk score
+    // Test 2: Verify stored risk results
 
-    it("stores correctly calculated risk scores", async () => {
+    it("stores unclassified risk results correctly", async () => {
       await prepareRecords();
 
       const result = await calculateRisk();
 
       assert.deepEqual(result.scoreBreakdown, {
-        creditScore: 32.08,
-        foirScore: 18.75,
-        employmentScore: 15,
-        repaymentCapacityScore: 15,
-        netWorthScore: 10,
-        totalScore: 90.83,
+        creditScore: null,
+        foirScore: null,
+        employmentScore: null,
+        repaymentCapacityScore: null,
+        netWorthScore: null,
+        totalScore: null,
       });
 
-      assert.equal(result.riskGrade, RiskGrade.LOW);
+      assert.equal(result.riskGrade, RiskGrade.UNCLASSIFIED);
 
-      assert.equal(
-        result.recommendation,
-        "RECOMMEND_APPROVAL",
-      );
+      assert.equal(result.recommendation, "MANUAL_REVIEW");
 
       const record = await RiskModel.findById(
         result.id,
@@ -378,10 +357,9 @@ describe(
 
       assert.ok(record);
 
-      assert.equal(
-        record.scoreBreakdown.totalScore,
-        90.83,
-      );
+      assert.equal(record.scoreBreakdown.totalScore, null);
+      assert.equal(record.riskGrade, RiskGrade.UNCLASSIFIED);
+      assert.equal(record.recommendation, "MANUAL_REVIEW");
     });
 
     // Test 3: Retrieve risk by ID
@@ -425,27 +403,28 @@ describe(
 
       const created = await calculateRisk();
 
-      const updated = await calculateRisk({
-        ...dependencies,
-
-        getApplicationById: async (applicationId) => ({
-          applicationId,
-          creditScore: 500,
-        }),
-      });
+      const updated = await calculateRisk();
 
       assert.equal(updated.id, created.id);
 
       assert.equal(
-        updated.applicant.creditScore,
-        500,
+        updated.applicant.employmentDurationMonths,
+        60,
       );
 
-      assert.equal(updated.riskGrade, RiskGrade.HIGH);
+      assert.equal(
+        updated.riskGrade,
+        RiskGrade.UNCLASSIFIED,
+      );
 
       assert.equal(
         updated.recommendation,
-        "RECOMMEND_REJECTION",
+        "MANUAL_REVIEW",
+      );
+
+      assert.equal(
+        updated.scoreBreakdown.totalScore,
+        null,
       );
 
       const count = await RiskModel.countDocuments({
@@ -454,7 +433,6 @@ describe(
 
       assert.equal(count, 1);
     });
-
     // Test 6: Missing assessment
 
     it("rejects missing financial assessment", async () => {
@@ -562,22 +540,27 @@ describe(
       );
     });
 
-    // Test 11: Missing risk policy
+    // Test 11: Risk evaluation without risk policy
 
-    it("rejects missing risk policy", async () => {
+    it("requires manual review without risk policy", async () => {
       await prepareRecords();
 
-      await assert.rejects(
-        () =>
-          calculateRisk({
-            ...dependencies,
+      const result = await calculateRisk();
 
-            getRiskPolicy: async () => null,
-          }),
+      assert.equal(
+        result.riskGrade,
+        RiskGrade.UNCLASSIFIED,
+      );
 
-        expectServiceError(
-          "POLICY_NOT_FOUND",
-          404,
+      assert.equal(
+        result.recommendation,
+        "MANUAL_REVIEW",
+      );
+
+      assert.ok(
+        result.reasons.some(
+          (reason) =>
+            reason.code === "RISK_POLICY_UNAVAILABLE",
         ),
       );
     });
@@ -665,32 +648,29 @@ describe(
       );
     });
 
-    // Test 16: Invalid trusted data
+// Test 16: Missing trusted application provider
 
-    it("rejects invalid trusted credit score data", async () => {
-      await prepareRecords();
+it("rejects missing application provider", async () => {
+  await prepareRecords();
 
-      await assert.rejects(
-        () =>
-          calculateRisk({
-            ...dependencies,
+  const invalidDependencies = {
+    ...dependencies,
+    getApplicationById: undefined,
+  } as unknown as RiskDependencies;
 
-            getApplicationById: async (applicationId) => ({
-              applicationId,
-              creditScore: 999,
-            }),
-          }),
+  await assert.rejects(
+    () => calculateRisk(invalidDependencies),
 
-        expectServiceError(
-          "INVALID_RISK_DATA",
-          422,
-        ),
-      );
+    expectServiceError(
+      "RISK_DEPENDENCY_UNAVAILABLE",
+      503,
+    ),
+  );
 
-      assert.equal(
-        await RiskModel.countDocuments({}),
-        0,
-      );
-    });
+  assert.equal(
+    await RiskModel.countDocuments({}),
+    0,
+  );
+});
   },
 );

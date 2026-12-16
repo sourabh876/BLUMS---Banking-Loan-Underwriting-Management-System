@@ -1,179 +1,99 @@
-/**
- * BLUMS - Approval Workflow Routes
- * Part B: Decision & Analytics
- */
+import mongoose from "mongoose";
+import { Router, type RequestHandler } from "express";
 
+import { authenticate } from "../auth/auth.middleware.js";
+import { authorizeRoles } from "../auth/role.middleware.js";
+import { authorizeApplicationAccess } from "../../middlewares/application-access.middleware.js";
+import { LoanApplication } from "../loan-applications/loan-application.model.js";
 import {
-  Router,
-  type RequestHandler,
-} from "express";
-
-import {
-  createApprovalController,
-  type ApprovalControllerDependencies,
+  createApproval,
+  getAllApprovals,
+  getApprovalByApplicationId,
+  getApprovalById,
+  startReview,
+  updateDecision,
 } from "./approval.controller.js";
+import { approvalService, ApprovalServiceError } from "./approval.service.js";
 
-// 1. Security and service dependencies
+const router = Router();
 
-export interface ApprovalRouteDependencies
-  extends ApprovalControllerDependencies {
-  authenticate: RequestHandler;
+const canManageApprovals = authorizeRoles("ADMIN", "SUPER_ADMIN");
 
-  authorizeWrite: RequestHandler;
+const authorizeApprovalAccess: RequestHandler = async (req, res, next) => {
+  try {
+    const { id } = req.params;
 
-  authorizeRead: RequestHandler;
-
-  authorizeReview: RequestHandler;
-
-  authorizeDecision: RequestHandler;
-
-  authorizeApplicationAccess: RequestHandler;
-
-  authorizeApprovalAccess: RequestHandler;
-
-  authorizeListAccess: RequestHandler;
-}
-
-// 2. Create protected approval router
-
-export const createApprovalRouter = (
-  dependencies: ApprovalRouteDependencies,
-): Router => {
-  const router = Router();
-
-  if (!dependencies) {
-    throw new Error("Missing approval dependencies");
-  }
-
-  const {
-    authenticate,
-    authorizeWrite,
-    authorizeRead,
-    authorizeReview,
-    authorizeDecision,
-    authorizeApplicationAccess,
-    authorizeApprovalAccess,
-    authorizeListAccess,
-  } = dependencies;
-
-  // 3. Fail closed if security is unavailable
-
-  const requiredMiddleware = {
-    authenticate,
-    authorizeWrite,
-    authorizeRead,
-    authorizeReview,
-    authorizeDecision,
-    authorizeApplicationAccess,
-    authorizeApprovalAccess,
-    authorizeListAccess,
-  };
-
-  for (const [name, middleware] of Object.entries(
-    requiredMiddleware,
-  )) {
-    if (typeof middleware !== "function") {
-      throw new Error(
-        `Missing approval middleware: ${name}`,
-      );
+    if (typeof id !== "string" || !mongoose.isObjectIdOrHexString(id)) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid approval ID.",
+      });
+      return;
     }
+
+    const approval = await approvalService.getApprovalById(id);
+
+    const application = await LoanApplication.findById(approval.applicationId)
+      .select("status")
+      .lean();
+
+    if (!application || application.status === "DRAFT") {
+      res.status(403).json({
+        success: false,
+        message: "Application access denied.",
+      });
+      return;
+    }
+
+    next();
+  } catch (error) {
+    if (error instanceof ApprovalServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+        code: error.code,
+      });
+      return;
+    }
+
+    next(error);
   }
-
-  // 4. Verify service dependencies
-
-  if (
-    typeof dependencies.getApplicationById !== "function" ||
-    typeof dependencies.getAuthenticatedUserId !== "function"
-  ) {
-    throw new Error(
-      "Missing approval service dependencies",
-    );
-  }
-
-  // 5. Initialize controller
-
-  const controller =
-    createApprovalController(dependencies);
-
-  // 6. Require authentication for all routes
-
-  router.use(authenticate);
-
-  /**
-   * POST /api/v1/approval
-   * Initiate loan approval.
-   */
-
-  router.post(
-    "/",
-    authorizeWrite,
-    authorizeApplicationAccess,
-    controller.createApproval,
-  );
-
-  /**
-   * GET /api/v1/approval
-   * Retrieve paginated approval records.
-   */
-
-  router.get(
-    "/",
-    authorizeRead,
-    authorizeListAccess,
-    controller.getAllApprovals,
-  );
-
-  /**
-   * GET /api/v1/approval/application/:applicationId
-   * Retrieve approval by application ID.
-   */
-
-  router.get(
-    "/application/:applicationId",
-    authorizeRead,
-    authorizeApplicationAccess,
-    controller.getApprovalByApplicationId,
-  );
-
-  /**
-   * GET /api/v1/approval/:id
-   * Retrieve individual approval record.
-   */
-
-  router.get(
-    "/:id",
-    authorizeRead,
-    authorizeApprovalAccess,
-    controller.getApprovalById,
-  );
-
-  /**
-   * PATCH /api/v1/approval/:id/review
-   * Start or resume approval review.
-   */
-
-  router.patch(
-    "/:id/review",
-    authorizeReview,
-    authorizeApprovalAccess,
-    controller.startReview,
-  );
-
-  /**
-   * PATCH /api/v1/approval/:id/decision
-   * Approve, reject or hold a loan application.
-   */
-
-  router.patch(
-    "/:id/decision",
-    authorizeDecision,
-    authorizeApprovalAccess,
-    controller.updateDecision,
-  );
-
-  return router;
 };
 
-// 7. Default export
+// All approval workflow routes require authentication.
+router.use(authenticate);
 
-export default createApprovalRouter;
+// Initiate loan approval.
+router.post("/", canManageApprovals, authorizeApplicationAccess, createApproval);
+
+// Retrieve all approval records.
+router.get("/", canManageApprovals, getAllApprovals);
+
+// Retrieve approval by application ID.
+router.get(
+  "/application/:applicationId",
+  canManageApprovals,
+  authorizeApplicationAccess,
+  getApprovalByApplicationId
+);
+
+// Retrieve individual approval record.
+router.get("/:id", canManageApprovals, authorizeApprovalAccess, getApprovalById);
+
+// Start or resume approval review.
+router.patch(
+  "/:id/review",
+  canManageApprovals,
+  authorizeApprovalAccess,
+  startReview
+);
+
+// Approve, reject, or hold loan application.
+router.patch(
+  "/:id/decision",
+  canManageApprovals,
+  authorizeApprovalAccess,
+  updateDecision
+);
+
+export default router;

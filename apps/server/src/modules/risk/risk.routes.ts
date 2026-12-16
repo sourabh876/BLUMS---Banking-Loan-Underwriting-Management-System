@@ -1,158 +1,86 @@
-/**
- * BLUMS - Risk Evaluation Routes
- * Part B: Decision & Analytics
- */
+import mongoose from "mongoose";
+import { Router, type RequestHandler } from "express";
 
+import { authenticate } from "../auth/auth.middleware.js";
+import { authorizeRoles } from "../auth/role.middleware.js";
+import { authorizeApplicationAccess } from "../../middlewares/application-access.middleware.js";
+import { LoanApplication } from "../loan-applications/loan-application.model.js";
 import {
-  Router,
-  type RequestHandler,
-} from "express";
-
-import {
-  createRiskController,
+  calculateRisk,
+  getAllRiskEvaluations,
+  getRiskByApplicationId,
+  getRiskById,
 } from "./risk.controller.js";
+import { riskService, RiskServiceError } from "./risk.service.js";
 
-import type {
-  RiskDependencies,
-} from "./risk.service.js";
+const router = Router();
 
-// 1. Security and service dependencies
+const canManageRisk = authorizeRoles("ADMIN", "SUPER_ADMIN");
 
-export interface RiskRouteDependencies
-  extends RiskDependencies {
-  authenticate: RequestHandler;
+const authorizeRiskAccess: RequestHandler = async (req, res, next) => {
+  try {
+    const { id } = req.params;
 
-  authorizeWrite: RequestHandler;
-
-  authorizeRead: RequestHandler;
-
-  authorizeApplicationAccess: RequestHandler;
-
-  authorizeRiskAccess: RequestHandler;
-
-  authorizeListAccess: RequestHandler;
-}
-
-// 2. Create protected risk router
-
-export const createRiskRouter = (
-  dependencies: RiskRouteDependencies,
-): Router => {
-  const router = Router();
-
-  if (!dependencies) {
-    throw new Error("Missing risk dependencies");
-  }
-
-  const {
-    authenticate,
-    authorizeWrite,
-    authorizeRead,
-    authorizeApplicationAccess,
-    authorizeRiskAccess,
-    authorizeListAccess,
-  } = dependencies;
-
-  // Fail closed if security is unavailable
-
-  const requiredMiddleware = {
-    authenticate,
-    authorizeWrite,
-    authorizeRead,
-    authorizeApplicationAccess,
-    authorizeRiskAccess,
-    authorizeListAccess,
-  };
-
-  for (const [name, middleware] of Object.entries(
-    requiredMiddleware,
-  )) {
-    if (typeof middleware !== "function") {
-      throw new Error(
-        `Missing risk middleware: ${name}`,
-      );
+    if (typeof id !== "string" || !mongoose.isObjectIdOrHexString(id)) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid risk evaluation ID.",
+      });
+      return;
     }
+
+    const risk = await riskService.getRiskById(id);
+
+    const application = await LoanApplication.findById(risk.applicationId)
+      .select("status")
+      .lean();
+
+    if (!application || application.status === "DRAFT") {
+      res.status(403).json({
+        success: false,
+        message: "Application access denied.",
+      });
+      return;
+    }
+
+    next();
+  } catch (error) {
+    if (error instanceof RiskServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+        code: error.code,
+      });
+      return;
+    }
+
+    next(error);
   }
-
-  // Verify required service providers
-
-  if (
-    typeof dependencies.getApplicationById !==
-      "function" ||
-    typeof dependencies.getRiskPolicy !==
-      "function"
-  ) {
-    throw new Error(
-      "Missing risk service dependencies",
-    );
-  }
-
-  // Initialize controller
-
-  const controller =
-    createRiskController(dependencies);
-
-  // 3. Require authentication for all routes
-
-  router.use(authenticate);
-
-  /**
-   * POST /api/v1/risk/calculate
-   *
-   * Calculate and save risk evaluation.
-   * Application ID is supplied in req.body.
-   */
-
-  router.post(
-    "/calculate",
-    authorizeWrite,
-    authorizeApplicationAccess,
-    controller.calculateRisk,
-  );
-
-  /**
-   * GET /api/v1/risk
-   *
-   * Retrieve paginated risk evaluations.
-   * Restricted to authorized staff.
-   */
-
-  router.get(
-    "/",
-    authorizeRead,
-    authorizeListAccess,
-    controller.getAllRiskEvaluations,
-  );
-
-  /**
-   * GET /api/v1/risk/application/:applicationId
-   *
-   * Retrieve risk evaluation by application ID.
-   */
-
-  router.get(
-    "/application/:applicationId",
-    authorizeRead,
-    authorizeApplicationAccess,
-    controller.getRiskByApplicationId,
-  );
-
-  /**
-   * GET /api/v1/risk/:id
-   *
-   * Retrieve an individual risk evaluation.
-   */
-
-  router.get(
-    "/:id",
-    authorizeRead,
-    authorizeRiskAccess,
-    controller.getRiskById,
-  );
-
-  return router;
 };
 
-// 4. Default export
+// All risk evaluation routes require authentication.
+router.use(authenticate);
 
-export default createRiskRouter;
+// Calculate and save risk evaluation.
+router.post(
+  "/calculate",
+  canManageRisk,
+  authorizeApplicationAccess,
+  calculateRisk
+);
+
+// Retrieve all risk evaluations.
+router.get("/", canManageRisk, getAllRiskEvaluations);
+
+// Retrieve risk evaluation by application ID.
+router.get(
+  "/application/:applicationId",
+  canManageRisk,
+  authorizeApplicationAccess,
+  getRiskByApplicationId
+);
+
+// Retrieve individual risk evaluation.
+router.get("/:id", canManageRisk, authorizeRiskAccess, getRiskById);
+
+export default router;

@@ -52,8 +52,6 @@ export const loanEligibilityRequestSchema = z
 
 export const eligibilityApplicantSchema = z
   .object({
-    age: z.number().int().min(0).max(120),
-
     employmentDurationMonths: nonNegativeInteger,
   })
   .strict() satisfies z.ZodType<EligibilityApplicantDetails>;
@@ -74,53 +72,27 @@ export const eligibilityFinancialSchema = z
 
 export const eligibilityPolicySchema = z
   .object({
-    minMonthlyIncome: nonNegativeAmount,
-
-    maxFOIR: percentage,
-
     minLoanAmount: positiveAmount,
-
     maxLoanAmount: positiveAmount,
-
     minTenureMonths: positiveInteger,
-
     maxTenureMonths: positiveInteger,
-
-    minAge: z.number().int().min(0).max(120),
-
-    maxAgeAtMaturity: z.number().int().min(0).max(120),
-
-    minEmploymentDurationMonths: nonNegativeInteger,
-
-    minResidualIncome: nonNegativeAmount,
   })
   .strict()
   .refine(
     (policy) =>
       policy.maxLoanAmount >= policy.minLoanAmount,
     {
-      message:
-        "Maximum loan amount must be greater than or equal to minimum loan amount",
+      message: "Invalid loan amount range",
       path: ["maxLoanAmount"],
-    }
+    },
   )
   .refine(
     (policy) =>
       policy.maxTenureMonths >= policy.minTenureMonths,
     {
-      message:
-        "Maximum tenure must be greater than or equal to minimum tenure",
+      message: "Invalid loan tenure range",
       path: ["maxTenureMonths"],
-    }
-  )
-  .refine(
-    (policy) =>
-      policy.maxAgeAtMaturity >= policy.minAge,
-    {
-      message:
-        "Maximum age at maturity must be greater than or equal to minimum age",
-      path: ["maxAgeAtMaturity"],
-    }
+    },
   ) satisfies z.ZodType<EligibilityPolicy>;
 
 // 7. Complete internal calculator input

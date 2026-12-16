@@ -17,7 +17,6 @@ export type RiskRecommendation =
   | "RECOMMEND_REJECTION";
 
 export interface RiskApplicantDetails {
-  creditScore: number | null;
   employmentDurationMonths: number;
 }
 
@@ -31,15 +30,6 @@ export type RiskEligibilityDetails = Pick<
   "projectedFOIR" | "requestedEMI" | "residualIncomeAfterEMI"
 >;
 
-export interface RiskPolicy {
-  minCreditScore: number;
-  maxFOIR: number;
-  minEmploymentDurationMonths: number;
-  minResidualIncome: number;
-  lowRiskMinScore: number;
-  mediumRiskMinScore: number;
-}
-
 export interface RiskEvaluationInput {
   applicationId: string;
   applicant: RiskApplicantDetails;
@@ -48,16 +38,15 @@ export interface RiskEvaluationInput {
   financialAssessmentFlags: FinancialAssessmentFlag[];
   eligibility: RiskEligibilityDetails;
   eligibilityStatus: EligibilityStatus;
-  policy: RiskPolicy;
 }
 
 export interface RiskScoreBreakdown {
-  creditScore: number;
-  foirScore: number;
-  employmentScore: number;
-  repaymentCapacityScore: number;
-  netWorthScore: number;
-  totalScore: number;
+  creditScore: number | null;
+  foirScore: number | null;
+  employmentScore: number | null;
+  repaymentCapacityScore: number | null;
+  netWorthScore: number | null;
+  totalScore: number | null;
 }
 
 export interface RiskReason {

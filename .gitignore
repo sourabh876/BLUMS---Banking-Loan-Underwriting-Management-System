@@ -9,3 +9,6 @@ coverage/
 .DS_Store
 .vscode/
 .idea/
+'@ | Set-Content -Encoding utf8 .gitignore
+# Uploaded customer documents
+uploads/

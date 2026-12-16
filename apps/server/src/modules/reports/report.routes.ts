@@ -1,71 +1,35 @@
-import {
-  Router,
-  type RequestHandler,
-} from "express";
+import { Router } from "express";
 
+import { authenticate } from "../auth/auth.middleware.js";
+import { authorizeRoles } from "../auth/role.middleware.js";
 import {
-  createReportController,
-  type ReportControllerDependencies,
+  generate,
+  getAll,
+  getByApplicationId,
+  download,
+  getById,
 } from "./report.controller.js";
 
-// 1. Route dependencies
-export interface ReportRouteDependencies
-  extends ReportControllerDependencies {
-  authenticate: RequestHandler;
-  authorizeReportAccess: RequestHandler;
-}
+const router = Router();
 
-// 2. Create report router
-export const createReportRouter = (
-  dependencies: ReportRouteDependencies,
-): Router => {
-  const router = Router();
+const canManageReports = authorizeRoles("ADMIN", "SUPER_ADMIN");
 
-  // 3. Verify required dependencies
-  if (
-    !dependencies ||
-    typeof dependencies.authenticate !== "function" ||
-    typeof dependencies.authorizeReportAccess !== "function" ||
-    typeof dependencies.getAuthenticatedUserId !== "function" ||
-    typeof dependencies.getApplicationById !== "function" ||
-    typeof dependencies.getLoanSummary !== "function"
-  ) {
-    throw new Error(
-      "Report route dependencies are unavailable",
-    );
-  }
+// All report routes require authentication and admin role.
+router.use(authenticate, canManageReports);
 
-  const controller =
-    createReportController(dependencies);
+// Generate report.
+router.post("/", generate);
 
-  // 4. Protect all report endpoints
-  router.use(dependencies.authenticate);
+// Retrieve all reports.
+router.get("/", getAll);
 
-  router.use(dependencies.authorizeReportAccess);
+// Retrieve reports by application ID.
+router.get("/application/:applicationId", getByApplicationId);
 
-  // 5. Generate report
-  router.post("/", controller.generate);
+// Download report.
+router.get("/:reportId/export", download);
 
-  // 6. Get all reports
-  router.get("/", controller.getAll);
+// Retrieve report by ID.
+router.get("/:reportId", getById);
 
-  // 7. Get reports by application ID
-  router.get(
-    "/application/:applicationId",
-    controller.getByApplicationId,
-  );
-
-  // 8. Download report
-  router.get(
-    "/:reportId/export",
-    controller.download,
-  );
-
-  // 9. Get report by ID
-  router.get(
-    "/:reportId",
-    controller.getById,
-  );
-
-  return router;
-};
+export default router;

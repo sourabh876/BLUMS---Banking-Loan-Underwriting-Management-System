@@ -1,70 +1,34 @@
+import { Router } from "express";
 
-/**
- * BLUMS - Financial Assessment Routes
- * Part B: Decision & Analytics
- */
-
+import { authenticate } from "../auth/auth.middleware.js";
+import { authorizeRoles } from "../auth/role.middleware.js";
+import { authorizeApplicationAccess } from "../../middlewares/application-access.middleware.js";
 import {
-  Router,
-  type RequestHandler,
-} from "express";
-
-import {
-  assessmentController,
+  createOrUpdateAssessment,
+  getAssessmentByApplicationId,
 } from "./assessment.controller.js";
 
-// 1. Security middleware contract
-export interface AssessmentRouteDependencies {
-  authenticate: RequestHandler;
-  authorizeWrite: RequestHandler;
-  authorizeRead: RequestHandler;
-  authorizeApplicationAccess: RequestHandler;
-}
+const router = Router();
 
-// 2. Create protected assessment router
-export const createAssessmentRouter = (
-  dependencies: AssessmentRouteDependencies,
-): Router => {
-  const router = Router();
+const canManageAssessments = authorizeRoles("ADMIN", "SUPER_ADMIN");
 
-  const {
-    authenticate,
-    authorizeWrite,
-    authorizeRead,
-    authorizeApplicationAccess,
-  } = dependencies;
+// All financial assessment routes require authentication.
+router.use(authenticate);
 
-  // 3. Require authentication for all assessment routes
-  router.use(authenticate);
+// Create or update financial assessment for a loan application.
+router.post(
+  "/:applicationId",
+  canManageAssessments,
+  authorizeApplicationAccess,
+  createOrUpdateAssessment
+);
 
-  /**
-   * POST /api/v1/assessment/:applicationId
-   *
-   * Create or update a financial assessment.
-   * Access: Authorized Credit Analyst.
-   */
-  router.post(
-    "/:applicationId",
-    authorizeWrite,
-    authorizeApplicationAccess,
-    assessmentController.createOrUpdateAssessment,
-  );
+// Get financial assessment by application ID.
+router.get(
+  "/:applicationId",
+  canManageAssessments,
+  authorizeApplicationAccess,
+  getAssessmentByApplicationId
+);
 
-  /**
-   * GET /api/v1/assessment/:applicationId
-   *
-   * Retrieve an existing financial assessment.
-   * Access: Authorized staff.
-   */
-  router.get(
-    "/:applicationId",
-    authorizeRead,
-    authorizeApplicationAccess,
-    assessmentController.getAssessmentByApplicationId,
-  );
-
-  return router;
-};
-
-// 4. Default export
-export default createAssessmentRouter;
+export default router;

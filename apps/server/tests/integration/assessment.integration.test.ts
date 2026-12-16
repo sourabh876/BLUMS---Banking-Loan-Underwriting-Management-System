@@ -22,15 +22,11 @@ import type {
   FinancialAssessmentMetrics,
 } from "@blums/shared";
 
-import { createApiRouter } from "../../src/routes/index.js";
+import assessmentRoutes from "../../src/modules/assessment/assessment.routes.js";
 
 import {
   FinancialAssessmentModel,
 } from "../../src/modules/assessment/assessment.model.js";
-
-import type {
-  AssessmentRouteDependencies,
-} from "../../src/modules/assessment/assessment.routes.js";
 
 import {
   TEST_APPLICATION_ID,
@@ -58,8 +54,11 @@ interface TestUser {
   role: TestRole;
 }
 
-type TestRequest = Request & {
-  user?: TestUser;
+type TestRequest = Omit<Request, "authUser"> & {
+  authUser?: TestUser & {
+    email: string;
+    status: "ACTIVE";
+  };
 };
 
 type AssessmentBody = ReturnType<typeof createMockAssessmentBody>;
@@ -147,7 +146,11 @@ const authenticate: RequestHandler = (req, res, next) => {
     return;
   }
 
-  (req as TestRequest).user = user;
+ (req as TestRequest).authUser = {
+  ...user,
+  email: `${user.id.toLowerCase()}@example.com`,
+  status: "ACTIVE",
+};
   next();
 };
 
@@ -157,7 +160,7 @@ const authorizeRoles = (...roles: TestRole[]): RequestHandler => {
   const allowedRoles = new Set(roles);
 
   return (req, res, next) => {
-    const user = (req as TestRequest).user;
+    const user = (req as TestRequest).authUser;
 
     if (!user || !allowedRoles.has(user.role)) {
       res.status(403).json({
@@ -175,7 +178,7 @@ const authorizeRoles = (...roles: TestRole[]): RequestHandler => {
 // Test-only application access authorization
 
 const authorizeApplicationAccess: RequestHandler = (req, res, next) => {
-  const user = (req as TestRequest).user;
+  const user = (req as TestRequest).authUser;
   const applicationId = req.params.applicationId;
 
   if (
@@ -306,14 +309,7 @@ const createTestApp = () => {
 
   app.use(express.json({ limit: "1mb" }));
 
-  app.use(
-    "/api/v1",
-    createApiRouter({
-      assessment: securityDependencies,
-    }),
-  );
-
-  app.use("/fallback-api/v1", createApiRouter());
+  app.use("/api/v1/assessment", assessmentRoutes);
 
   const errorHandler: ErrorRequestHandler = (
     error,

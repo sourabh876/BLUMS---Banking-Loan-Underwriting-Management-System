@@ -356,7 +356,7 @@ export const refresh: RequestHandler = async (req, res) => {
           expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
         },
       },
-      { new: true }
+      { returnDocument: "after" }
     );
 
     if (!updatedSession) {

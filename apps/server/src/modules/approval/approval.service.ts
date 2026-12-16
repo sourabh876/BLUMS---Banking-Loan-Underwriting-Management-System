@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 
 import {
   ApprovalStatus,
+  RiskGrade,
   approvalInputSchema,
   approvalDecisionSchema,
   approvalQuerySchema,
@@ -22,6 +23,7 @@ import {
   getRiskByApplicationId,
 } from "../risk/risk.service.js";
 
+import { LoanApplication } from "../loan-applications/loan-application.model.js";
 import { ApprovalModel } from "./approval.model.js";
 
 import {
@@ -54,6 +56,21 @@ export interface ApprovalDependencies {
     applicationId: string,
   ) => Promise<{ applicationId: string } | null>;
 }
+
+const defaultApprovalDependencies: ApprovalDependencies = {
+  getApplicationById: async (applicationId) => {
+    const application = await LoanApplication.findOne({
+      _id: applicationId,
+      status: { $ne: "DRAFT" },
+    })
+      .select("_id")
+      .lean();
+
+    return application
+      ? { applicationId: String(application._id) }
+      : null;
+  },
+};
 
 // 3. Validate MongoDB identifiers
 
@@ -195,7 +212,7 @@ const getApprovalDocument = async (
 export const createApproval = async (
   input: ApprovalInput,
   initiatedBy: string,
-  dependencies: ApprovalDependencies,
+  dependencies: ApprovalDependencies = defaultApprovalDependencies,
 ) => {
   const validation =
     approvalInputSchema.safeParse(input);
@@ -273,7 +290,7 @@ export const createApproval = async (
 export const startApprovalReview = async (
   approvalId: string,
   performedBy: string,
-  dependencies: ApprovalDependencies,
+  dependencies: ApprovalDependencies = defaultApprovalDependencies,
   remarks?: string,
 ) => {
   const userId = validateObjectId(
@@ -283,6 +300,15 @@ export const startApprovalReview = async (
 
   const document =
     await getApprovalDocument(approvalId);
+
+    // Prevent the initiator from reviewing their own approval
+if (document.initiatedBy.toString() === userId) {
+  throw new ApprovalServiceError(
+    "SELF_REVIEW_NOT_ALLOWED",
+    "The initiator cannot review their own approval",
+    403,
+  );
+}
 
   const currentStatus =
     document.status as ApprovalStatus;
@@ -341,7 +367,7 @@ export const updateApprovalDecision = async (
   approvalId: string,
   input: ApprovalDecisionInput,
   decidedBy: string,
-  dependencies: ApprovalDependencies,
+  dependencies: ApprovalDependencies = defaultApprovalDependencies,
 ) => {
   const validation =
     approvalDecisionSchema.safeParse(input);
@@ -361,6 +387,15 @@ export const updateApprovalDecision = async (
 
   const document =
     await getApprovalDocument(approvalId);
+
+    // Prevent the initiator from reviewing their own approval
+if (document.initiatedBy.toString() === userId) {
+  throw new ApprovalServiceError(
+    "SELF_REVIEW_NOT_ALLOWED",
+    "The initiator cannot review their own approval",
+    403,
+  );
+}
 
   const currentStatus =
     document.status as ApprovalStatus;
@@ -435,7 +470,10 @@ export const updateApprovalDecision = async (
       );
     }
 
-    if (risk.recommendation !== "RECOMMEND_APPROVAL") {
+   if (
+  risk.riskGrade === RiskGrade.UNCLASSIFIED ||
+  risk.recommendation !== "RECOMMEND_APPROVAL"
+) {
       throw new ApprovalServiceError(
         "RISK_APPROVAL_BLOCKED",
         "Risk evaluation does not recommend approval",

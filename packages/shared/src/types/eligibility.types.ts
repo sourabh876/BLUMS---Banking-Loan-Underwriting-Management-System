@@ -1,9 +1,3 @@
-
-/**
- * BLUMS - Loan Eligibility Types
- * Part B: Decision & Analytics
- */
-
 import type {
   FinancialAssessmentMetrics,
 } from "./assessment.types.js";
@@ -32,30 +26,19 @@ export interface LoanEligibilityRequest {
 // 3. Applicant information
 
 export interface EligibilityApplicantDetails {
-  age: number;
   employmentDurationMonths: number;
 }
 
-// 4. Configurable bank policies
+// 4. Loan product policies
 
 export interface EligibilityPolicy {
-  minMonthlyIncome: number;
-  maxFOIR: number;
-
   minLoanAmount: number;
   maxLoanAmount: number;
-
   minTenureMonths: number;
   maxTenureMonths: number;
-
-  minAge: number;
-  maxAgeAtMaturity: number;
-
-  minEmploymentDurationMonths: number;
-  minResidualIncome: number;
 }
 
-// 5. Reuse Financial Assessment metrics
+// 5. Financial Assessment metrics
 
 export type EligibilityFinancialDetails = Pick<
   FinancialAssessmentMetrics,
@@ -86,7 +69,6 @@ export interface EligibilityMetrics {
   currentFOIR: number | null;
   projectedFOIR: number | null;
 
-  maxEMIByFOIR: number;
   maxEMIByDisposableIncome: number;
   maxEligibleEMI: number;
 
@@ -100,8 +82,6 @@ export interface EligibilityMetrics {
 
   totalRepaymentAmount: number;
   totalInterestPayable: number;
-
-  ageAtLoanMaturity: number;
 }
 
 // 8. Eligibility decision reasons

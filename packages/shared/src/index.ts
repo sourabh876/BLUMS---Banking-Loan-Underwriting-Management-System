@@ -3,6 +3,7 @@ export * from "./types/loan-application.types.js";
 export * from "./types/document.types.js";
 export * from "./types/audit.types.js";
 export * from "./types/loan-product.types.js";
+export * from "./types/notification.types.js";
 export * from "./types/assessment.types.js";
 export * from "./schemas/assessment.schema.js";
 export * from "./types/eligibility.types.js";
