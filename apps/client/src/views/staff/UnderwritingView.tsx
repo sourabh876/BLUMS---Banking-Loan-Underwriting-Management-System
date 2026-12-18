@@ -320,9 +320,9 @@ export default function UnderwritingView() {
                 <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
                   Disposable Income:{" "}
                   <strong>
-                    ₹{assessment.metrics.disposableMonthlyIncome.toLocaleString("en-IN")}
+                    ₹{(assessment.metrics.disposableIncome ?? 0).toLocaleString("en-IN")}
                   </strong>{" "}
-                  • DTI: <strong>{assessment.metrics.debtToIncomeRatio}%</strong>
+                  • DTI: <strong>{assessment.metrics.dti ?? 0}%</strong>
                 </div>
               )}
             </form>
@@ -365,10 +365,10 @@ export default function UnderwritingView() {
                     <span className="font-semibold">Eligibility Result</span>
                     <StatusBadge status={eligibility.status} />
                   </div>
-                  {eligibility.calculatedEMI !== undefined && (
+                  {eligibility.metrics?.requestedEMI !== undefined && (
                     <p className="mt-1 text-slate-600">
-                      EMI: ₹{eligibility.calculatedEMI.toLocaleString("en-IN")} •
-                      FOIR: {eligibility.projectedFOIR ?? "—"}%
+                      EMI: ₹{eligibility.metrics.requestedEMI.toLocaleString("en-IN")} •
+                      FOIR: {eligibility.metrics.projectedFOIR ?? "—"}%
                     </p>
                   )}
                 </div>

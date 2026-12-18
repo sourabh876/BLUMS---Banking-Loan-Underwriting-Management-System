@@ -45,13 +45,13 @@ export interface FinancialAssessmentRecord {
   metrics?: {
     totalMonthlyIncome: number;
     totalMonthlyExpenses: number;
-    totalExistingDebtEMI: number;
-    disposableMonthlyIncome: number;
+    totalExistingEMI: number;
+    disposableIncome: number;
     netWorth: number;
-    debtToIncomeRatio: number;
-    proposedEMIWithinCapacity: boolean;
+    foir: number;
+    dti: number;
   };
-  flags?: string[];
+  flags?: Array<{ code: string; message: string; severity: string }>;
   updatedAt: string;
 }
 
@@ -59,10 +59,11 @@ export interface EligibilityRecord {
   id: string;
   applicationId: string;
   status: string;
-  eligibleAmount?: number;
-  calculatedEMI?: number;
-  projectedFOIR?: number;
-  reasons?: string[];
+  metrics?: {
+    requestedEMI?: number;
+    projectedFOIR?: number;
+    recommendedLoanAmount?: number;
+  };
   calculatedAt: string;
 }
 
