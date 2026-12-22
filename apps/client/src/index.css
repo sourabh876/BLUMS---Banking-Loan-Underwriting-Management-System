@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+/*
+ * BLUMS 50 / 40 / 10 Color Architecture
+ * - 50% Primary Neutral Surface: #F8FAFC (slate-50) & #FFFFFF
+ * - 40% Secondary Banking Navy:  #0F172A (slate-900) & #1E293B (slate-800)
+ * - 10% Accent Emerald:          #059669 (emerald-600) & #10B981 (emerald-500)
+ */
+:root {
+  --blums-surface: #f8fafc;
+  --blums-navy: #0f172a;
+  --blums-accent: #059669;
+}
+
+html {
+  scroll-behavior: smooth;
+}
