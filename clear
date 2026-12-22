@@ -1,0 +1,11 @@
+[33mcommit 0e4f620935a1989a40c3ce1dc66225f1eed2075a[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mfeature/dev-a-backend-setup[m[33m, [m[1;31morigin/feature/dev-a-backend-setup[m[33m)[m
+Author: sourabh876 <sourabhsoni70453@gmail.com>
+Date:   Tue Dec 1 17:36:22 2026 +0530
+
+    feat: set up backend and shared TypeScript package
+
+[33mcommit 015eac9e7e23e6431a0432d1cce28db49c83ddc8[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m, [m[1;32mmain[m[33m, [m[1;32mdevelop[m[33m)[m
+Author: sourabh876 <sourabhsoni70453@gmail.com>
+Date:   Tue Dec 1 15:27:45 2026 +0530
+
+    chore: initialize BLUMS project structure

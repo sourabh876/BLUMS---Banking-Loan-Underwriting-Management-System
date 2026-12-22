@@ -1,4 +1,3 @@
-@'
 node_modules/
 dist/
 build/
@@ -11,3 +10,5 @@ coverage/
 .vscode/
 .idea/
 '@ | Set-Content -Encoding utf8 .gitignore
+# Uploaded customer documents
+uploads/
